@@ -1,8 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Model.MediaInfo;
@@ -110,4 +115,30 @@ public class LibraryHealthController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     public ActionResult<IReadOnlyList<RepairBackupInfo>> DeleteBackups([FromBody] Guid[]? itemIds)
         => Ok(_vobSubRepairService.DeleteBackups(itemIds, CancellationToken.None));
+
+    /// <summary>
+    /// Gets the music albums whose songs have different album artists, without being a compilation: a folder
+    /// "Greatest Hits" with songs of B.O.B and of Bob Dylan. Fixing the tags (or moving the files) separates them.
+    /// </summary>
+    /// <response code="200">The albums with mixed artists, the ones with most songs first.</response>
+    /// <returns>The albums.</returns>
+    [HttpGet("MixedArtistAlbums")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public ActionResult<IReadOnlyList<MixedArtistAlbum>> GetMixedArtistAlbums()
+    {
+        // The album artists of an album are those of its songs: only one with several can be mixed
+        var candidates = _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = [BaseItemKind.MusicAlbum],
+                Recursive = true,
+                DtoOptions = new DtoOptions(false)
+            })
+            .OfType<MusicAlbum>()
+            .Where(a => a.AlbumArtists.Count > 1);
+
+        return Ok(MixedArtistAlbums.Find(candidates.Select(a => (
+            a.Id,
+            a.Name,
+            (IReadOnlyList<IReadOnlyList<string>>)a.Tracks.Select(t => t.AlbumArtists).ToList()))));
+    }
 }
