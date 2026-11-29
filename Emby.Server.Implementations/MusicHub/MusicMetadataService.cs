@@ -152,7 +152,7 @@ public sealed partial class MusicMetadataService : IMusicMetadataService
             .Select(a => a.Id)
             .ToList();
         var dataArtists = artists
-            .Where(a => !IsSettled(tried, a.Id, null) && !a.HasImage(ImageType.Primary, 0))
+            .Where(a => !IsSettled(tried, a.Id, null) && !ArtistPhoto.HasPhoto(a))
             .Select(a => a.Id)
             .ToList();
         var textAlbums = albums
@@ -457,7 +457,8 @@ public sealed partial class MusicMetadataService : IMusicMetadataService
 
     private async Task<(bool Changed, bool Settled)> FillArtistPhotoAsync(MusicArtist artist, IReadOnlyList<string> albumTitles, CancellationToken cancellationToken)
     {
-        if (artist.HasImage(ImageType.Primary, 0))
+        // The collage of its covers is not a photo: a photo replaces it
+        if (ArtistPhoto.HasPhoto(artist))
         {
             return (false, true);
         }
