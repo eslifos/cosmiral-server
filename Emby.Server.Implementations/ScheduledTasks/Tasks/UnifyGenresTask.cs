@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Tasks;
@@ -20,6 +21,7 @@ public class UnifyGenresTask : IScheduledTask
 {
     private readonly ILibraryManager _libraryManager;
     private readonly IGenreNormalizer _normalizer;
+    private readonly IServerConfigurationManager _config;
     private readonly ILogger<UnifyGenresTask> _logger;
 
     /// <summary>
@@ -27,11 +29,13 @@ public class UnifyGenresTask : IScheduledTask
     /// </summary>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="normalizer">The genre map.</param>
+    /// <param name="config">The server configuration (its metadata language).</param>
     /// <param name="logger">The logger.</param>
-    public UnifyGenresTask(ILibraryManager libraryManager, IGenreNormalizer normalizer, ILogger<UnifyGenresTask> logger)
+    public UnifyGenresTask(ILibraryManager libraryManager, IGenreNormalizer normalizer, IServerConfigurationManager config, ILogger<UnifyGenresTask> logger)
     {
         _libraryManager = libraryManager;
         _normalizer = normalizer;
+        _config = config;
         _logger = logger;
     }
 
@@ -58,6 +62,14 @@ public class UnifyGenresTask : IScheduledTask
         };
     }
 
+    private List<string> LanguagesInUse()
+        => _libraryManager.GetVirtualFolders()
+            .Select(f => f.LibraryOptions?.PreferredMetadataLanguage)
+            .Append(_config.Configuration.PreferredMetadataLanguage)
+            .Where(l => !string.IsNullOrWhiteSpace(l))
+            .Select(l => l!)
+            .ToList();
+
     /// <inheritdoc />
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
@@ -68,7 +80,22 @@ public class UnifyGenresTask : IScheduledTask
             Genres = sources,
             Recursive = true,
             IsVirtualItem = false
-        });
+        }).ToList();
+
+        // Music: the genres written together ("Dance; House"), in another spelling ("Pop In Spanish") or in lowercase
+        var musicGenres = _normalizer.GetMusicGenresToUnify(
+            _libraryManager.GetItemList(new InternalItemsQuery { IncludeItemTypes = [BaseItemKind.MusicGenre] }).Select(g => g.Name),
+            LanguagesInUse());
+        if (musicGenres.Count > 0)
+        {
+            ids = ids.Union(_libraryManager.GetItemIds(new InternalItemsQuery
+            {
+                Genres = musicGenres.ToArray(),
+                IncludeItemTypes = [BaseItemKind.Audio, BaseItemKind.MusicAlbum, BaseItemKind.MusicArtist, BaseItemKind.MusicVideo],
+                Recursive = true,
+                IsVirtualItem = false
+            })).ToList();
+        }
 
         var changed = 0;
         for (var i = 0; i < ids.Count; i++)
@@ -94,7 +121,7 @@ public class UnifyGenresTask : IScheduledTask
         // "Comedy" may now be a genre with nothing in it
         var dead = _libraryManager.GetItemList(new InternalItemsQuery
         {
-            IncludeItemTypes = [BaseItemKind.Genre],
+            IncludeItemTypes = [BaseItemKind.Genre, BaseItemKind.MusicGenre],
             IsDeadGenre = true,
             IsLocked = false
         });

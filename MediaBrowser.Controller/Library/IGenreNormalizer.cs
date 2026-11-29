@@ -42,4 +42,13 @@ public interface IGenreNormalizer
     /// <param name="item">The item.</param>
     /// <returns>Whether its genres changed.</returns>
     bool Normalize(BaseItem item);
+
+    /// <summary>
+    /// Gets, of the music genres given, the ones the music rules change: written together ("Dance; House"), in another
+    /// language or spelling ("Pop In Spanish"), or in lowercase (to find the items that still have them).
+    /// </summary>
+    /// <param name="musicGenres">The music genres of the libraries.</param>
+    /// <param name="languagesInUse">The metadata languages of the libraries.</param>
+    /// <returns>The genres that change.</returns>
+    IReadOnlyCollection<string> GetMusicGenresToUnify(IEnumerable<string> musicGenres, IReadOnlyCollection<string> languagesInUse);
 }

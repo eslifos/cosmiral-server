@@ -69,11 +69,40 @@ public sealed class GenreNormalizerTests : IDisposable
     }
 
     [Fact]
-    public void Normalize_Music_Unchanged()
+    public void Normalize_Music_SeparatedAndUnified()
     {
-        var album = new MusicAlbum { PreferredMetadataLanguage = "es", Genres = ["Music", "Comedy"] };
+        var album = new MusicAlbum { PreferredMetadataLanguage = "es-MX", Genres = ["Dance; House; Edm", "Pop In Spanish", "Pop En Español", "Hip-Hop/Rap", "Christmas"] };
+        Assert.True(Create().Normalize(album));
+        Assert.Equal(["Dance", "House", "EDM", "Pop latino", "Hip hop", "Navideña"], album.Genres);
+    }
+
+    [Fact]
+    public void Normalize_MusicLanguageWithoutMap_OnlySeparatedAndInOneCase()
+    {
+        var song = new Audio { PreferredMetadataLanguage = "xx", Genres = ["Trance/Progressive Trance", "soft rock"] };
+        Assert.True(Create().Normalize(song));
+        Assert.Equal(["Trance", "Progressive Trance", "Soft rock"], song.Genres);
+    }
+
+    [Fact]
+    public void Normalize_MusicAlreadyUnified_Unchanged()
+    {
+        var album = new MusicAlbum { PreferredMetadataLanguage = "es", Genres = ["Pop", "K-Pop", "R&B"] };
         Assert.False(Create().Normalize(album));
-        Assert.Equal(["Music", "Comedy"], album.Genres);
+    }
+
+    [Fact]
+    public void Normalize_MusicLocked_Unchanged()
+    {
+        var album = new MusicAlbum { PreferredMetadataLanguage = "es", Genres = ["Hip-Hop/Rap"], LockedFields = [MetadataField.Genres] };
+        Assert.False(Create().Normalize(album));
+    }
+
+    [Fact]
+    public void GetMusicGenresToUnify_OnlyTheOnesThatChange()
+    {
+        var changing = Create().GetMusicGenresToUnify(["Pop", "Dance; House", "Latin Pop", "soft rock", "K-Pop", "Hip-Hop/Rap", "Salsa"], ["es-MX"]);
+        Assert.Equal(["Dance; House", "Latin Pop", "soft rock", "Hip-Hop/Rap"], changing);
     }
 
     [Fact]

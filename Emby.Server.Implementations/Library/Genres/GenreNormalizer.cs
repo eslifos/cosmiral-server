@@ -17,7 +17,7 @@ namespace Emby.Server.Implementations.Library.Genres;
 /// <summary>
 /// Keeps the genres of each library in its language with a map of equivalences: the built-in one
 /// (<see cref="GenreDefaults"/>) or the one an administrator saved for that language (genre-map.json in the data
-/// folder). Music keeps its genres as they are: they are styles, not translatable names.
+/// folder). Music also separates the genres written together and unifies them with its own map (<see cref="MusicGenres"/>).
 /// </summary>
 public sealed class GenreNormalizer : IGenreNormalizer
 {
@@ -27,6 +27,7 @@ public sealed class GenreNormalizer : IGenreNormalizer
     private readonly IApplicationPaths _paths;
     private readonly ILogger<GenreNormalizer> _logger;
     private readonly object _lock = new();
+    private readonly IReadOnlyDictionary<string, string> _noLookup = new Dictionary<string, string>(StringComparer.Ordinal);
     private Dictionary<string, Dictionary<string, string>>? _custom;
     private Dictionary<string, IReadOnlyDictionary<string, string>> _lookups = new(StringComparer.OrdinalIgnoreCase);
 
@@ -147,18 +148,23 @@ public sealed class GenreNormalizer : IGenreNormalizer
         }
 
         var language = NormalizeLanguage(item.GetPreferredMetadataLanguage());
-        if (language is null)
+        string[] mapped;
+        if (IsMusic(item))
         {
-            return false;
+            // Separated and in one case even without a language; unified with the map of its language
+            mapped = MusicGenres.Normalize(genres, language is null ? _noLookup : MusicLookupOf(language));
+        }
+        else
+        {
+            var lookup = language is null ? _noLookup : LookupOf(language);
+            if (lookup.Count == 0)
+            {
+                return false;
+            }
+
+            mapped = GenreMapper.Map(genres, lookup);
         }
 
-        var lookup = LookupOf(language);
-        if (lookup.Count == 0)
-        {
-            return false;
-        }
-
-        var mapped = GenreMapper.Map(genres, lookup);
         if (mapped.AsSpan().SequenceEqual(genres))
         {
             return false;
@@ -168,13 +174,31 @@ public sealed class GenreNormalizer : IGenreNormalizer
         return true;
     }
 
+    /// <inheritdoc />
+    public IReadOnlyCollection<string> GetMusicGenresToUnify(IEnumerable<string> musicGenres, IReadOnlyCollection<string> languagesInUse)
+    {
+        var lookups = languagesInUse
+            .Select(NormalizeLanguage)
+            .OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(MusicLookupOf)
+            .Append(_noLookup)
+            .ToList();
+        return musicGenres
+            .Where(g => !string.IsNullOrWhiteSpace(g) && lookups.Any(l => MusicGenres.Changes(g, l)))
+            .ToList();
+    }
+
     /// <summary>
-    /// Music (styles, not translatable names), the genre items themselves and locked genres stay as they are.
+    /// The genre items themselves and locked genres stay as they are.
     /// </summary>
     private static bool IsMapped(BaseItem item)
-        => item is not (MediaBrowser.Controller.Entities.Audio.Audio or MusicAlbum or MusicArtist or MusicVideo or MusicGenre or Genre)
+        => item is not (MusicGenre or Genre)
             && !item.IsLocked
             && !item.LockedFields.Contains(MetadataField.Genres);
+
+    private static bool IsMusic(BaseItem item)
+        => item is MediaBrowser.Controller.Entities.Audio.Audio or MusicAlbum or MusicArtist or MusicVideo;
 
     /// <summary>The language part of a code ("es-MX" → "es"), or null when it is not one.</summary>
     private static string? NormalizeLanguage(string? language)
@@ -191,6 +215,31 @@ public sealed class GenreNormalizer : IGenreNormalizer
         }
 
         return GenreDefaults.ByLanguage.TryGetValue(language, out var defaults) ? defaults : [];
+    }
+
+    /// <summary>
+    /// The general equivalences of the language, then the music ones ("Christmas" is "Navideña" in music, "Navidad"
+    /// in movies), then what the administrator saved, which wins over both.
+    /// </summary>
+    private IReadOnlyDictionary<string, string> MusicLookupOf(string language)
+    {
+        lock (_lock)
+        {
+            var key = "music:" + language;
+            if (!_lookups.TryGetValue(key, out var lookup))
+            {
+                var music = MusicGenres.ByLanguage.TryGetValue(language, out var entries) ? entries : Enumerable.Empty<KeyValuePair<string, string>>();
+                var custom = LoadCustom();
+                var defaults = GenreDefaults.ByLanguage.TryGetValue(language, out var general) ? general : Enumerable.Empty<KeyValuePair<string, string>>();
+                var saved = custom.TryGetValue(language, out var own) ? own : Enumerable.Empty<KeyValuePair<string, string>>();
+
+                // BuildLookup keeps the last pair of a genre
+                lookup = GenreMapper.BuildLookup((custom.ContainsKey(language) ? Enumerable.Empty<KeyValuePair<string, string>>() : defaults).Concat(music).Concat(saved));
+                _lookups[key] = lookup;
+            }
+
+            return lookup;
+        }
     }
 
     private IReadOnlyDictionary<string, string> LookupOf(string language)
