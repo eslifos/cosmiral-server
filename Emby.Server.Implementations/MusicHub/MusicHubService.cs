@@ -79,6 +79,8 @@ public sealed class MusicHubService : IMusicHubService
     private readonly IUserManager _userManager;
     private readonly object _mixesLock = new();
     private Dictionary<Guid, List<MusicMix>>? _mixes;
+    private Dictionary<Guid, List<MusicSmartList>>? _smartLists;
+    private (DateTime At, Dictionary<Guid, DateTime> Added)? _added;
     private RadioCache? _radioSongs;
     private Dictionary<Guid, Track>? _tracks;
 
@@ -104,6 +106,8 @@ public sealed class MusicHubService : IMusicHubService
     private string StorePath => Path.Combine(_paths.DataPath, "music-analysis.json");
 
     private string MixesPath => Path.Combine(_paths.DataPath, "music-mixes.json");
+
+    private string SmartListsPath => Path.Combine(_paths.DataPath, "music-smart-lists.json");
 
     /// <inheritdoc />
     public async Task BuildAsync(IProgress<double> progress, CancellationToken cancellationToken)
@@ -277,6 +281,86 @@ public sealed class MusicHubService : IMusicHubService
     }
 
     /// <inheritdoc />
+    public IReadOnlyList<MusicSmartListInfo> GetSmartLists(User user)
+    {
+        var lists = SmartListsOf(user);
+        var songs = RadioSongs();
+        var byId = songs.ToDictionary(s => s.Id);
+        var listener = MixListenerOf(user);
+        var added = AddedDates();
+        var now = DateTime.UtcNow;
+        return lists.Select(list =>
+        {
+            var ids = MusicSmartLists.Choose(songs, listener, added, list, now, Random.Shared);
+            var covers = ids.Select(id => byId[id].AlbumId).Where(a => !a.Equals(Guid.Empty)).Distinct().Take(4).ToList();
+            return new MusicSmartListInfo(list, ids.Count, covers);
+        }).ToList();
+    }
+
+    /// <inheritdoc />
+    public MusicSmartList SaveSmartList(User user, MusicSmartList list)
+    {
+        lock (_mixesLock)
+        {
+            var all = LoadSmartLists();
+            var own = SmartListsOf(user).ToList();
+            var at = own.FindIndex(l => l.Id.Equals(list.Id));
+            var saved = list with
+            {
+                Id = at >= 0 ? list.Id : Guid.NewGuid(),
+                Name = string.IsNullOrWhiteSpace(list.Name) ? "Smart list" : list.Name.Trim(),
+                Limit = Math.Clamp(list.Limit, 1, MusicSmartLists.MaxLimit),
+                // A list of the user keeps being an example only while it is one
+                Example = at >= 0 ? own[at].Example : null
+            };
+            if (at >= 0)
+            {
+                own[at] = saved;
+            }
+            else
+            {
+                own.Add(saved);
+            }
+
+            all[user.Id] = own;
+            SaveSmartLists(all);
+            return saved;
+        }
+    }
+
+    /// <inheritdoc />
+    public bool DeleteSmartList(User user, Guid listId)
+    {
+        lock (_mixesLock)
+        {
+            var all = LoadSmartLists();
+            var own = SmartListsOf(user).ToList();
+            if (own.RemoveAll(l => l.Id.Equals(listId)) == 0)
+            {
+                return false;
+            }
+
+            all[user.Id] = own;
+            SaveSmartLists(all);
+            return true;
+        }
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<BaseItem>? GetSmartListSongs(User user, Guid listId)
+    {
+        var list = SmartListsOf(user).FirstOrDefault(l => l.Id.Equals(listId));
+        if (list is null)
+        {
+            return null;
+        }
+
+        // Chosen again every time it is opened: always what the rules say today
+        var ids = MusicSmartLists.Choose(RadioSongs(), MixListenerOf(user), AddedDates(), list, DateTime.UtcNow, Random.Shared);
+        return Visible(user, ids, null, ids.Count);
+    }
+
+    /// <inheritdoc />
     public MusicAnalysis? GetAnalysis(Guid itemId)
         => Tracks().TryGetValue(itemId, out var t) ? new MusicAnalysis(t.Energy, t.Positivity, t.Mood, t.Genres, t.Year, _audio.Get(itemId)) : null;
 
@@ -429,6 +513,79 @@ public sealed class MusicHubService : IMusicHubService
         }
 
         return new MixListener(favorites, counts, last);
+    }
+
+    /// <summary>The smart lists of a user; the first time, the examples (saved, so they can be changed or deleted).</summary>
+    private IReadOnlyList<MusicSmartList> SmartListsOf(User user)
+    {
+        lock (_mixesLock)
+        {
+            var all = LoadSmartLists();
+            if (!all.TryGetValue(user.Id, out var own))
+            {
+                own = MusicSmartLists.Examples().ToList();
+                all[user.Id] = own;
+                SaveSmartLists(all);
+            }
+
+            return own;
+        }
+    }
+
+    private Dictionary<Guid, List<MusicSmartList>> LoadSmartLists()
+    {
+        if (_smartLists is not null)
+        {
+            return _smartLists;
+        }
+
+        try
+        {
+            if (File.Exists(SmartListsPath))
+            {
+                using var stream = File.OpenRead(SmartListsPath);
+                _smartLists = JsonSerializer.Deserialize<Dictionary<Guid, List<MusicSmartList>>>(stream, JsonDefaults.Options);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JsonException)
+        {
+            _logger.LogWarning(ex, "The smart lists could not be read; every user starts again with the examples");
+        }
+
+        _smartLists ??= [];
+        return _smartLists;
+    }
+
+    private void SaveSmartLists(Dictionary<Guid, List<MusicSmartList>> all)
+    {
+        var temporary = SmartListsPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        using (var stream = File.Create(temporary))
+        {
+            JsonSerializer.Serialize(stream, all, JsonDefaults.Options);
+        }
+
+        File.Move(temporary, SmartListsPath, true);
+        _smartLists = all;
+    }
+
+    /// <summary>When each song was added (for "added in the last days" and the newest first), kept a few minutes.</summary>
+    private Dictionary<Guid, DateTime> AddedDates()
+    {
+        var cached = _added;
+        if (cached is { } known && DateTime.UtcNow - known.At < _folderCacheTime)
+        {
+            return known.Added;
+        }
+
+        var added = _libraryManager.GetItemList(new InternalItemsQuery
+        {
+            IncludeItemTypes = [BaseItemKind.Audio],
+            Recursive = true,
+            IsVirtualItem = false,
+            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+        }).ToDictionary(i => i.Id, i => i.DateCreated);
+        _added = (DateTime.UtcNow, added);
+        return added;
     }
 
     private Dictionary<Guid, List<MusicMix>> LoadMixes()

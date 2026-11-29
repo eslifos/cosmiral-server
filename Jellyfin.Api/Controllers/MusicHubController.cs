@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
@@ -138,6 +139,82 @@ public class MusicHubController : BaseJellyfinApiController
 
         var songs = _music.GetMixSongs(user, mixId);
         return songs.Count == 0 ? NotFound() : Ok(Write(songs, user));
+    }
+
+    /// <summary>
+    /// Gets the smart lists of the user with how many songs their rules choose now. The first time, four examples:
+    /// for running, added this month, the 100 most played and the never played of the favorite artists.
+    /// </summary>
+    /// <response code="200">Lists returned.</response>
+    /// <returns>The lists.</returns>
+    [HttpGet("SmartLists")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult<IReadOnlyList<MusicSmartListInfo>> GetSmartLists()
+    {
+        var user = CurrentUser();
+        return user is null ? Unauthorized() : Ok(_music.GetSmartLists(user));
+    }
+
+    /// <summary>
+    /// Saves a smart list of the user: its name, rules, order and limit. A list with an id that is not one of the
+    /// user is created.
+    /// </summary>
+    /// <param name="list">The list.</param>
+    /// <response code="200">The list saved.</response>
+    /// <returns>The list saved.</returns>
+    [HttpPost("SmartLists")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult<MusicSmartList> SaveSmartList([FromBody, Required] MusicSmartList list)
+    {
+        var user = CurrentUser();
+        return user is null ? Unauthorized() : Ok(_music.SaveSmartList(user, list));
+    }
+
+    /// <summary>
+    /// Deletes a smart list of the user.
+    /// </summary>
+    /// <param name="listId">The list.</param>
+    /// <response code="204">Deleted.</response>
+    /// <response code="404">The user has no such list.</response>
+    /// <returns>Nothing.</returns>
+    [HttpDelete("SmartLists/{listId}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult DeleteSmartList([FromRoute] Guid listId)
+    {
+        var user = CurrentUser();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        return _music.DeleteSmartList(user, listId) ? NoContent() : NotFound();
+    }
+
+    /// <summary>
+    /// Gets the songs a smart list chooses now (they are chosen again every time it is opened).
+    /// </summary>
+    /// <param name="listId">The list.</param>
+    /// <response code="200">Songs returned.</response>
+    /// <response code="404">The user has no such list.</response>
+    /// <returns>The songs, in order.</returns>
+    [HttpGet("SmartLists/{listId}/Songs")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IReadOnlyList<BaseItemDto>> GetSmartListSongs([FromRoute] Guid listId)
+    {
+        var user = CurrentUser();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        var songs = _music.GetSmartListSongs(user, listId);
+        return songs is null ? NotFound() : Ok(Write(songs, user));
     }
 
     /// <summary>

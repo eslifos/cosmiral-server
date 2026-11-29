@@ -79,6 +79,37 @@ public interface IMusicHubService
     IReadOnlyList<BaseItem> GetMixSongs(User user, string mixId);
 
     /// <summary>
+    /// Gets the smart lists of a user with what their rules choose now; the first time, four examples.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <returns>The lists.</returns>
+    IReadOnlyList<MusicSmartListInfo> GetSmartLists(User user);
+
+    /// <summary>
+    /// Saves a smart list of a user: a new one when its id is not one of theirs.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="list">The list.</param>
+    /// <returns>The list saved.</returns>
+    MusicSmartList SaveSmartList(User user, MusicSmartList list);
+
+    /// <summary>
+    /// Deletes a smart list of a user.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="listId">The list.</param>
+    /// <returns>Whether it existed.</returns>
+    bool DeleteSmartList(User user, Guid listId);
+
+    /// <summary>
+    /// Gets the songs a smart list of a user chooses now, that the user can see.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="listId">The list.</param>
+    /// <returns>The songs, in order; null when the list does not exist.</returns>
+    IReadOnlyList<BaseItem>? GetSmartListSongs(User user, Guid listId);
+
+    /// <summary>
     /// Gets the analysis of a song.
     /// </summary>
     /// <param name="itemId">The song.</param>
