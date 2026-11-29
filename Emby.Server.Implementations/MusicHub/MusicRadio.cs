@@ -362,7 +362,7 @@ public static class MusicRadio
     /// Takes the best songs keeping each artist away for <see cref="ArtistSpacing"/> songs and, among the best ones,
     /// the one whose key follows the song before.
     /// </summary>
-    private static List<Guid> Pick(IEnumerable<(RadioSong Song, double Score)> ranked, List<RadioSong> recent, int limit)
+    internal static List<Guid> Pick(IEnumerable<(RadioSong Song, double Score)> ranked, List<RadioSong> recent, int limit)
     {
         var result = new List<Guid>(limit);
         var taken = new List<RadioSong>(recent);

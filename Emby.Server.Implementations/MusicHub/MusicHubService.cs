@@ -76,6 +76,9 @@ public sealed class MusicHubService : IMusicHubService
     private readonly ConcurrentDictionary<string, (DateTime At, string[] Videos, string[] Songs)> _folders = new(StringComparer.Ordinal);
     private readonly object _loadLock = new();
     private readonly IUserDataManager _userDataManager;
+    private readonly IUserManager _userManager;
+    private readonly object _mixesLock = new();
+    private Dictionary<Guid, List<MusicMix>>? _mixes;
     private RadioCache? _radioSongs;
     private Dictionary<Guid, Track>? _tracks;
 
@@ -86,9 +89,11 @@ public sealed class MusicHubService : IMusicHubService
     /// <param name="paths">The application paths.</param>
     /// <param name="audio">The audio analyzer.</param>
     /// <param name="userDataManager">The user data manager (favorites and plays, for the radios).</param>
+    /// <param name="userManager">The user manager (whose mixes to make).</param>
     /// <param name="logger">The logger.</param>
-    public MusicHubService(ILibraryManager libraryManager, IApplicationPaths paths, IMusicAudioAnalyzer audio, IUserDataManager userDataManager, ILogger<MusicHubService> logger)
+    public MusicHubService(ILibraryManager libraryManager, IApplicationPaths paths, IMusicAudioAnalyzer audio, IUserDataManager userDataManager, IUserManager userManager, ILogger<MusicHubService> logger)
     {
+        _userManager = userManager;
         _libraryManager = libraryManager;
         _userDataManager = userDataManager;
         _paths = paths;
@@ -97,6 +102,8 @@ public sealed class MusicHubService : IMusicHubService
     }
 
     private string StorePath => Path.Combine(_paths.DataPath, "music-analysis.json");
+
+    private string MixesPath => Path.Combine(_paths.DataPath, "music-mixes.json");
 
     /// <inheritdoc />
     public async Task BuildAsync(IProgress<double> progress, CancellationToken cancellationToken)
@@ -205,6 +212,68 @@ public sealed class MusicHubService : IMusicHubService
         var asked = request.Kind == MusicRadioKind.Adventure ? request : request with { Limit = request.Limit * 2 };
         var ids = MusicRadio.Next(songs, ListenerOf(user), asked, Random.Shared, seedArtist);
         return Visible(user, ids, null, request.Limit);
+    }
+
+    /// <inheritdoc />
+    public async Task BuildMixesAsync(IProgress<double> progress, CancellationToken cancellationToken)
+    {
+        var songs = RadioSongs();
+        var now = DateTime.UtcNow;
+        var addedLately = _libraryManager.GetItemIds(new InternalItemsQuery
+        {
+            IncludeItemTypes = [BaseItemKind.Audio],
+            Recursive = true,
+            MinDateCreated = now.AddDays(-30)
+        }).ToHashSet();
+
+        var previous = LoadMixes();
+        var made = new Dictionary<Guid, List<MusicMix>>();
+        var users = _userManager.GetUsers().ToList();
+        for (var i = 0; i < users.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var user = users[i];
+            var mixes = MusicMixes.Build(songs, MixListenerOf(user), addedLately, now, Random.Shared).ToList();
+
+            // The weekly discovery is made on Mondays and lasts the week
+            if (!mixes.Any(m => m.Kind == MusicMixKind.Weekly)
+                && previous.TryGetValue(user.Id, out var before)
+                && before.FirstOrDefault(m => m.Kind == MusicMixKind.Weekly) is { } weekly
+                && now - weekly.Made < TimeSpan.FromDays(7))
+            {
+                mixes.Add(weekly);
+            }
+
+            made[user.Id] = mixes;
+            progress.Report(95.0 * (i + 1) / users.Count);
+        }
+
+        var temporary = MixesPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var stream = File.Create(temporary);
+        await using (stream.ConfigureAwait(false))
+        {
+            await JsonSerializer.SerializeAsync(stream, made, JsonDefaults.Options, cancellationToken).ConfigureAwait(false);
+        }
+
+        File.Move(temporary, MixesPath, true);
+        lock (_mixesLock)
+        {
+            _mixes = made;
+        }
+
+        progress.Report(100);
+        _logger.LogInformation("Music mixes made for {Users} users", users.Count);
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<MusicMix> GetMixes(User user)
+        => LoadMixes().TryGetValue(user.Id, out var mixes) ? mixes : [];
+
+    /// <inheritdoc />
+    public IReadOnlyList<BaseItem> GetMixSongs(User user, string mixId)
+    {
+        var mix = GetMixes(user).FirstOrDefault(m => string.Equals(m.Id, mixId, StringComparison.OrdinalIgnoreCase));
+        return mix is null ? [] : Visible(user, mix.SongIds, null, mix.SongIds.Count);
     }
 
     /// <inheritdoc />
@@ -329,6 +398,64 @@ public sealed class MusicHubService : IMusicHubService
         var songs = tracks.Values.Select(ToRadio).ToList();
         Volatile.Write(ref _radioSongs, new RadioCache(tracks, songs));
         return songs;
+    }
+
+    /// <summary>What the mixes know of the listener: every song played, how many times and when last.</summary>
+    private MixListener MixListenerOf(User user)
+    {
+        var favorites = _libraryManager.GetItemIds(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = [BaseItemKind.Audio],
+            IsFavorite = true,
+            Recursive = true
+        }).ToHashSet();
+        var played = _libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = [BaseItemKind.Audio],
+            IsPlayed = true,
+            Recursive = true,
+            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+        });
+
+        var counts = new Dictionary<Guid, int>();
+        var last = new Dictionary<Guid, DateTime>();
+        foreach (var (itemId, data) in _userDataManager.GetUserDataBatch(played, user))
+        {
+            counts[itemId] = Math.Max(1, data.PlayCount);
+            if (data.LastPlayedDate is DateTime at)
+            {
+                last[itemId] = at;
+            }
+        }
+
+        return new MixListener(favorites, counts, last);
+    }
+
+    private Dictionary<Guid, List<MusicMix>> LoadMixes()
+    {
+        lock (_mixesLock)
+        {
+            if (_mixes is not null)
+            {
+                return _mixes;
+            }
+
+            try
+            {
+                if (File.Exists(MixesPath))
+                {
+                    using var stream = File.OpenRead(MixesPath);
+                    _mixes = JsonSerializer.Deserialize<Dictionary<Guid, List<MusicMix>>>(stream, JsonDefaults.Options);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or JsonException)
+            {
+                _logger.LogWarning(ex, "The music mixes could not be read; the scheduled task will make them again");
+            }
+
+            _mixes ??= [];
+            return _mixes;
+        }
     }
 
     private RadioSong ToRadio(Track t)

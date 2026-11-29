@@ -55,6 +55,30 @@ public interface IMusicHubService
     IReadOnlyList<BaseItem> GetRadio(User user, MusicRadioRequest request);
 
     /// <summary>
+    /// Makes again the personal mixes of every user (daily mixes, on repeat, rediscover, new releases and, on
+    /// Mondays, the weekly discovery) and saves them.
+    /// </summary>
+    /// <param name="progress">The progress.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task.</returns>
+    Task BuildMixesAsync(IProgress<double> progress, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Gets the personal mixes of a user, as they were made last.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <returns>The mixes.</returns>
+    IReadOnlyList<MusicMix> GetMixes(User user);
+
+    /// <summary>
+    /// Gets the songs of a personal mix that the user can see.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="mixId">The mix ("daily-1", "onrepeat"…).</param>
+    /// <returns>The songs, in order; none when the mix does not exist.</returns>
+    IReadOnlyList<BaseItem> GetMixSongs(User user, string mixId);
+
+    /// <summary>
     /// Gets the analysis of a song.
     /// </summary>
     /// <param name="itemId">The song.</param>

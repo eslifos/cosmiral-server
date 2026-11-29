@@ -100,6 +100,8 @@
     "TaskReleaseTypesDescription": "Tells whether each music album is an album, a single, an EP, a compilation, a live recording or remixes.",
     "TaskFeaturedArtists": "Guest artists",
     "TaskFeaturedArtistsDescription": "Adds to the artists of each song the guests named in its title (\"feat. X\"), so their pages show it in Appears on.",
+    "TaskMusicMixes": "Prepare your mixes",
+    "TaskMusicMixesDescription": "Makes the daily mixes of each user, what is on repeat, favorites to rediscover, new songs of their artists and, on Mondays, the weekly discovery.",
     "TaskRefreshLibrary": "Scan Media Library",
     "TaskRefreshLibraryDescription": "Scans your media library for new files and refreshes metadata.",
     "TaskCleanLogs": "Clean Log Directory",

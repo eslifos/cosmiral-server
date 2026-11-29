@@ -103,6 +103,44 @@ public class MusicHubController : BaseJellyfinApiController
     }
 
     /// <summary>
+    /// Gets the personal mixes of the user, as the task "Prepare your mixes" made them last (every morning): daily
+    /// mixes, on repeat, rediscover, new releases of their artists and the weekly discovery.
+    /// </summary>
+    /// <response code="200">Mixes returned (none before the task first runs).</response>
+    /// <returns>The mixes.</returns>
+    [HttpGet("Mixes")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult<IReadOnlyList<MusicMix>> GetMixes()
+    {
+        var user = CurrentUser();
+        return user is null ? Unauthorized() : Ok(_music.GetMixes(user));
+    }
+
+    /// <summary>
+    /// Gets the songs of a personal mix.
+    /// </summary>
+    /// <param name="mixId">The mix: daily-1 … daily-6, onrepeat, rediscover, newreleases or weekly.</param>
+    /// <response code="200">Songs returned.</response>
+    /// <response code="404">The user has no such mix.</response>
+    /// <returns>The songs, in order.</returns>
+    [HttpGet("Mixes/{mixId}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IReadOnlyList<BaseItemDto>> GetMixSongs([FromRoute] string mixId)
+    {
+        var user = CurrentUser();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        var songs = _music.GetMixSongs(user, mixId);
+        return songs.Count == 0 ? NotFound() : Ok(Write(songs, user));
+    }
+
+    /// <summary>
     /// Gets the next songs of an endless radio. The queue already played or waiting goes in excludeIds, in order: those
     /// songs do not come back, and the last ones keep their artists apart and set the key to follow.
     /// </summary>

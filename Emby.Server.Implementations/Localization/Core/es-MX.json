@@ -105,6 +105,8 @@
     "TaskReleaseTypesDescription": "Distingue si cada álbum de música es un álbum, un sencillo, un EP, una recopilación, un en vivo o remixes.",
     "TaskFeaturedArtists": "Artistas invitados",
     "TaskFeaturedArtistsDescription": "Agrega a los artistas de cada canción los invitados que nombra su título (\"feat. X\"), para que su página la muestre en Aparece en.",
+    "TaskMusicMixes": "Preparar tus mezclas",
+    "TaskMusicMixesDescription": "Arma las mezclas diarias de cada usuario, lo que tiene en repetición, favoritas para redescubrir, novedades de sus artistas y, los lunes, el descubrimiento semanal.",
     "TaskDownloadMissingLyrics": "descargar letras que faltan",
     "TaskDownloadMissingLyricsDescription": "Descargar letras de canciones",
     "TaskExtractMediaSegments": "Escaneo de segmentos de medios",
