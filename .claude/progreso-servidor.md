@@ -11,7 +11,7 @@ Lo actualiza `/aplicar-mejoras` en este repositorio. Los informes están en `esl
 | MB2 · Géneros, artistas invitados y biografías | Hecho (falta: correr "Unificar géneros" o esperar al 3 de diciembre; collages tras el próximo escaneo; sección de la web para /LibraryHealth/MixedArtistAlbums). Desplegado: 5,114 invitados en 10,137 canciones. Biografías: ya se pedían a Last.fm con lang= y Wikipedia de respaldo | 11ba3ac639, 8feb84c653, df79fba777, e7b6c27017 |
 | MC1 · Motor de radios | Hecho en simulación (pruebas ✅ con biblioteca de ejemplo; 13–360 ms con 70,000 canciones; desplegado; falta llamarlo desde la web, MC2) | 7ce1d3bbcf |
 | MC3 · Mezclas personalizadas (tarea programada y `/MusicHub/Mixes`) | Hecho (desplegado; 5 usuarios en 18 s; la web las muestra en el Inicio) | a0c7f4b570 |
-| MC4 · Listas inteligentes (parte del servidor) | Pendiente | |
+| MC4 · Listas inteligentes (parte del servidor) | Hecho (desplegado; /MusicHub/SmartLists con 4 ejemplos por usuario; se eligen al abrirlas) | 440e06d485 |
 | ME2 · Tu año en música (datos) | Pendiente | |
 
 ## TV (`2026-11-26-tv.md`)
