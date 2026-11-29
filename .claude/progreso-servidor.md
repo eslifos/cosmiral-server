@@ -9,7 +9,7 @@ Lo actualiza `/aplicar-mejoras` en este repositorio. Los informes están en `esl
 | MA4 · Arranque más rápido (parte del servidor: reproducción directa en `/Audio/{id}/universal`) | Parcial (ya reproduce directo; faltan las consultas lentas justo después de abrir la app, de hasta 4 s) | |
 | MB1 · Tipos de lanzamiento y versiones (parte del servidor) | Hecho (desplegado; 14,807 álbumes clasificados; tarea "Tipos de lanzamiento") | 5edf47309c, 6001342a7c, 7236cbcd83, d2bd3e68db |
 | MB2 · Géneros, artistas invitados y biografías | Hecho (falta: correr "Unificar géneros" o esperar al 3 de diciembre; collages tras el próximo escaneo; sección de la web para /LibraryHealth/MixedArtistAlbums). Desplegado: 5,114 invitados en 10,137 canciones. Biografías: ya se pedían a Last.fm con lang= y Wikipedia de respaldo | 11ba3ac639, 8feb84c653, df79fba777, e7b6c27017 |
-| MC1 · Motor de radios | Pendiente | |
+| MC1 · Motor de radios | Hecho en simulación (pruebas ✅ con biblioteca de ejemplo; 13–360 ms con 70,000 canciones; desplegado; falta llamarlo desde la web, MC2) | 7ce1d3bbcf |
 | MC3 · Mezclas personalizadas (tarea programada y `/MusicHub/Mixes`) | Pendiente | |
 | MC4 · Listas inteligentes (parte del servidor) | Pendiente | |
 | ME2 · Tu año en música (datos) | Pendiente | |
