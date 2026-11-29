@@ -796,6 +796,11 @@ namespace MediaBrowser.Model.Dto
         public float? AlbumNormalizationGain { get; set; }
 
         /// <summary>
+        /// Gets or sets what kind of release a music album is (album, single, EP…). Null until it has been classified.
+        /// </summary>
+        public ReleaseType? ReleaseType { get; set; }
+
+        /// <summary>
         /// Gets or sets the current program.
         /// </summary>
         /// <value>The current program.</value>

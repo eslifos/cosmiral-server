@@ -38,6 +38,12 @@ namespace MediaBrowser.Controller.Entities.Audio
         /// <inheritdoc />
         public IReadOnlyList<string> Artists { get; set; }
 
+        /// <summary>
+        /// Gets or sets what kind of release this is (album, single, EP…). Null until it has been classified.
+        /// </summary>
+        [JsonIgnore]
+        public ReleaseType? ReleaseType { get; set; }
+
         [JsonIgnore]
         public override bool SupportsAddingToPlaylist => true;
 

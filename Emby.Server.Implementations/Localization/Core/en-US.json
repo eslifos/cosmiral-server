@@ -96,6 +96,8 @@
     "TaskRefreshChapterImagesDescription": "Creates thumbnails for videos that have chapters.",
     "TaskAudioNormalization": "Audio Normalization",
     "TaskAudioNormalizationDescription": "Scans files for audio normalization data.",
+    "TaskReleaseTypes": "Release types",
+    "TaskReleaseTypesDescription": "Tells whether each music album is an album, a single, an EP, a compilation, a live recording or remixes.",
     "TaskRefreshLibrary": "Scan Media Library",
     "TaskRefreshLibraryDescription": "Scans your media library for new files and refreshes metadata.",
     "TaskCleanLogs": "Clean Log Directory",

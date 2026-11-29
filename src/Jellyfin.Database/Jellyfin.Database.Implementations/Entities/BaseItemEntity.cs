@@ -108,6 +108,11 @@ public class BaseItemEntity
 
     public float? NormalizationGain { get; set; }
 
+    /// <summary>
+    /// Gets or sets what kind of release a music album is (MediaBrowser.Model.Entities.ReleaseType). Null until classified.
+    /// </summary>
+    public int? ReleaseType { get; set; }
+
     public bool IsVirtualItem { get; set; }
 
     public string? SeriesName { get; set; }

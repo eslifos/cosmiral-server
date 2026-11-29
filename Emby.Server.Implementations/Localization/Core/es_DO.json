@@ -30,6 +30,8 @@
     "TaskKeyframeExtractorDescription": "Extrae Fotogramas Clave de los archivos de vídeo para crear Listas de Reproducción HLS más precisas. Esta tarea puede durar mucho tiempo.",
     "TaskAudioNormalization": "Normalización de audio",
     "TaskAudioNormalizationDescription": "Escanear archivos para la normalización de data.",
+    "TaskReleaseTypes": "Tipos de lanzamiento",
+    "TaskReleaseTypesDescription": "Distingue si cada álbum de música es un álbum, un sencillo, un EP, una recopilación, un en vivo o remixes.",
     "TvShows": "Series de TV",
     "UserStartedPlayingItemWithValues": "{0} está reproduciendo {1} en {2}",
     "TaskRefreshChannels": "Actualizar canales",

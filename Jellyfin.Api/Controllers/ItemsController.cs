@@ -165,6 +165,7 @@ public class ItemsController : BaseJellyfinApiController
     /// <param name="genreIds">Optional. If specified, results will be filtered based on genre id. This allows multiple, pipe delimited.</param>
     /// <param name="audioLanguages">Optional. If specified, results will be filtered based on audio language. This allows multiple, comma delimited values.</param>
     /// <param name="subtitleLanguages">Optional. If specified, results will be filtered based on subtitle language. This allows multiple, comma delimited values.</param>
+    /// <param name="releaseTypes">Optional. If specified, music albums are filtered by kind of release (album, single, EP…); an album not classified yet counts as an album. This allows multiple, comma delimited.</param>
     /// <param name="enableTotalRecordCount">Optional. Enable the total record count.</param>
     /// <param name="enableImages">Optional, include image information in output.</param>
     /// <returns>A <see cref="QueryResult{BaseItemDto}"/> with the items.</returns>
@@ -257,6 +258,7 @@ public class ItemsController : BaseJellyfinApiController
         [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] Guid[] genreIds,
         [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] string[] audioLanguages,
         [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] string[] subtitleLanguages,
+        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] ReleaseType[] releaseTypes,
         [FromQuery] bool enableTotalRecordCount = true,
         [FromQuery] bool? enableImages = true)
     {
@@ -451,6 +453,7 @@ public class ItemsController : BaseJellyfinApiController
             MaxPremiereDate = maxPremiereDate?.ToUniversalTime(),
             AudioLanguages = audioLanguages,
             SubtitleLanguages = subtitleLanguages,
+            ReleaseTypes = releaseTypes,
             LinkedChildAncestorIds = linkedChildAncestorIds,
         };
 
@@ -715,6 +718,7 @@ public class ItemsController : BaseJellyfinApiController
     /// <param name="nameLessThan">Optional filter by items whose name is equally or lesser than a given input string.</param>
     /// <param name="studioIds">Optional. If specified, results will be filtered based on studio id. This allows multiple, pipe delimited.</param>
     /// <param name="genreIds">Optional. If specified, results will be filtered based on genre id. This allows multiple, pipe delimited.</param>
+    /// <param name="releaseTypes">Optional. If specified, music albums are filtered by kind of release (album, single, EP…); an album not classified yet counts as an album. This allows multiple, comma delimited.</param>
     /// <param name="enableTotalRecordCount">Optional. Enable the total record count.</param>
     /// <param name="enableImages">Optional, include image information in output.</param>
     /// <returns>A <see cref="QueryResult{BaseItemDto}"/> with the items.</returns>
@@ -806,6 +810,7 @@ public class ItemsController : BaseJellyfinApiController
         [FromQuery] string? nameLessThan,
         [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] Guid[] studioIds,
         [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] Guid[] genreIds,
+        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] ReleaseType[] releaseTypes,
         [FromQuery] bool enableTotalRecordCount = true,
         [FromQuery] bool? enableImages = true)
         => await GetItems(
@@ -895,6 +900,7 @@ public class ItemsController : BaseJellyfinApiController
             genreIds,
             [],
             [],
+            releaseTypes,
             enableTotalRecordCount,
             enableImages).ConfigureAwait(false);
 

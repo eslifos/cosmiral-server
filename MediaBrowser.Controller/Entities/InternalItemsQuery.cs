@@ -61,6 +61,7 @@ namespace MediaBrowser.Controller.Entities
             SkipDeserialization = false;
             AudioLanguages = [];
             SubtitleLanguages = [];
+            ReleaseTypes = [];
         }
 
         public InternalItemsQuery(User? user)
@@ -101,6 +102,7 @@ namespace MediaBrowser.Controller.Entities
             || ExcludeItemIds.Length > 0
             || AudioLanguages.Count > 0
             || SubtitleLanguages.Count > 0
+            || ReleaseTypes.Count > 0
             || LinkedChildAncestorIds.Length > 0
             || AncestorIds.Length > 0
             || DescendantOfId.HasValue
@@ -515,6 +517,11 @@ namespace MediaBrowser.Controller.Entities
         public IReadOnlyList<string> AudioLanguages { get; set; }
 
         public IReadOnlyList<string> SubtitleLanguages { get; set; }
+
+        /// <summary>
+        /// Gets or sets the kinds of release a music album must be (an album not classified yet counts as <see cref="ReleaseType.Album"/>).
+        /// </summary>
+        public IReadOnlyList<ReleaseType> ReleaseTypes { get; set; }
 
         /// <summary>
         /// Gets a value indicating whether some content in the library is hidden from <see cref="User"/>.

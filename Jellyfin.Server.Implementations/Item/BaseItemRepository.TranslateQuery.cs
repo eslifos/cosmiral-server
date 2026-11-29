@@ -989,6 +989,13 @@ public sealed partial class BaseItemRepository
                     || (e.IsFolder && foldersWithAudio.Contains(e.Id)));
         }
 
+        if (filter.ReleaseTypes.Count > 0)
+        {
+            // An album not classified yet is listed with the albums, not lost until the task gets to it
+            var releaseTypes = filter.ReleaseTypes.Select(t => (int)t).ToArray();
+            baseQuery = baseQuery.Where(e => releaseTypes.Contains(e.ReleaseType ?? (int)ReleaseType.Album));
+        }
+
         if (filter.HasChapterImages.HasValue)
         {
             var hasChapterImages = filter.HasChapterImages.Value;

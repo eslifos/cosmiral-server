@@ -101,6 +101,8 @@
     "TaskRefreshTrickplayImagesDescription": "Crear miniaturas de tiempo para videos en las librerías habilitadas.",
     "TaskAudioNormalization": "Normalización de audio",
     "TaskAudioNormalizationDescription": "Escanear archivos para obtener datos de normalización.",
+    "TaskReleaseTypes": "Tipos de lanzamiento",
+    "TaskReleaseTypesDescription": "Distingue si cada álbum de música es un álbum, un sencillo, un EP, una recopilación, un en vivo o remixes.",
     "TaskDownloadMissingLyricsDescription": "Descargar letras para las canciones",
     "TaskDownloadMissingLyrics": "Descargar letras faltantes",
     "TaskMoveTrickplayImagesDescription": "Mueve archivos de trickplay existentes según la configuración de la biblioteca.",

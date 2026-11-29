@@ -1331,6 +1331,11 @@ namespace Emby.Server.Implementations.Dto
                 // }
             }
 
+            if (item is MusicAlbum musicAlbum)
+            {
+                dto.ReleaseType = musicAlbum.ReleaseType;
+            }
+
             if (item is IHasArtist hasArtist)
             {
                 dto.Artists = hasArtist.Artists;

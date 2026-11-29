@@ -301,6 +301,7 @@ public class TrailersController : BaseJellyfinApiController
                 genreIds,
                 audioLanguages,
                 subtitleLanguages,
+                [],
                 enableTotalRecordCount,
                 enableImages).ConfigureAwait(false);
     }

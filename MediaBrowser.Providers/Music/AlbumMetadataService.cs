@@ -98,9 +98,28 @@ public class AlbumMetadataService : MetadataService<MusicAlbum, AlbumInfo>
             updateType |= SetArtistsFromSongs(item, songs);
             updateType |= SetAlbumArtistFromSongs(item, songs);
             updateType |= SetAlbumFromSongs(item, songs);
+            updateType |= SetReleaseType(item, songs);
         }
 
         return updateType;
+    }
+
+    private ItemUpdateType SetReleaseType(MusicAlbum item, IReadOnlyList<Audio> songs)
+    {
+        // An album without songs yet says nothing (it is classified when they arrive)
+        if (songs.Count == 0)
+        {
+            return ItemUpdateType.None;
+        }
+
+        var releaseType = ReleaseTypeTagReader.ClassifyAlbum(item, songs, Logger);
+        if (item.ReleaseType == releaseType)
+        {
+            return ItemUpdateType.None;
+        }
+
+        item.ReleaseType = releaseType;
+        return ItemUpdateType.MetadataEdit;
     }
 
     private ItemUpdateType SetAlbumArtistFromSongs(MusicAlbum item, IReadOnlyList<Audio> songs)
