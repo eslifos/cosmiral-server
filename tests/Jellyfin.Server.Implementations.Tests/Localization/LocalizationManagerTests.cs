@@ -241,6 +241,8 @@ namespace Jellyfin.Server.Implementations.Tests.Localization
         [InlineData("ID-D", "ID", 18, null)] // TMDB style country prefix
         [InlineData("ID-D", "US", 18, null)] // Country prefix resolved via the separator fallback
         [InlineData("P", "US", 1000, null)] // Ambiguous outside Indonesia, preferred as the Portuguese "Pornográfico"
+        [InlineData("MX-B15", "MX", 15, null)] // TMDB writes the Mexican B-15 without its dash
+        [InlineData("B-15", "MX", 15, null)]
         public async Task GetRatingLevel_GivenValidString_Success(string value, string countryCode, int? expectedScore, int? expectedSubScore)
         {
             var localizationManager = Setup(new ServerConfiguration()

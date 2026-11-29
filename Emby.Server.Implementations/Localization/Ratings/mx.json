@@ -17,7 +17,7 @@
             }
         },
         {
-            "ratingStrings": ["B-15"],
+            "ratingStrings": ["B-15", "B15"],
             "ratingScore": {
                 "score": 15,
                 "subScore": null
