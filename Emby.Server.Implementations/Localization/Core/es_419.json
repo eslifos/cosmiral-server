@@ -101,6 +101,8 @@
     "TaskAudioNormalizationDescription": "Analiza los archivos para normalizar el audio.",
     "TaskReleaseTypes": "Tipos de lanzamiento",
     "TaskReleaseTypesDescription": "Distingue si cada álbum de música es un álbum, un sencillo, un EP, una recopilación, un en vivo o remixes.",
+    "TaskFeaturedArtists": "Artistas invitados",
+    "TaskFeaturedArtistsDescription": "Agrega a los artistas de cada canción los invitados que nombra su título (\"feat. X\"), para que su página la muestre en Aparece en.",
     "TaskDownloadMissingLyrics": "Descargar letra faltante",
     "TaskDownloadMissingLyricsDescription": "Descarga letras de canciones",
     "TaskExtractMediaSegmentsDescription": "Extrae u obtiene segmentos de medios de complementos habilitados para MediaSegment.",

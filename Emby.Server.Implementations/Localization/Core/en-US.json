@@ -98,6 +98,8 @@
     "TaskAudioNormalizationDescription": "Scans files for audio normalization data.",
     "TaskReleaseTypes": "Release types",
     "TaskReleaseTypesDescription": "Tells whether each music album is an album, a single, an EP, a compilation, a live recording or remixes.",
+    "TaskFeaturedArtists": "Guest artists",
+    "TaskFeaturedArtistsDescription": "Adds to the artists of each song the guests named in its title (\"feat. X\"), so their pages show it in Appears on.",
     "TaskRefreshLibrary": "Scan Media Library",
     "TaskRefreshLibraryDescription": "Scans your media library for new files and refreshes metadata.",
     "TaskCleanLogs": "Clean Log Directory",

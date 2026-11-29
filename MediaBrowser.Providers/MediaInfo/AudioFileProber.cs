@@ -20,6 +20,7 @@ using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Extensions;
 using MediaBrowser.Model.MediaInfo;
+using MediaBrowser.Providers.Music;
 using Microsoft.Extensions.Logging;
 using static Jellyfin.Extensions.StringExtensions;
 
@@ -350,6 +351,13 @@ namespace MediaBrowser.Providers.MediaInfo
                     audio.Artists = performers;
                 }
 
+                // "Song (feat. X)": X is an artist of the song too, so its page shows it in "Appears on" (not of the
+                // album: the album artists were taken above)
+                if (!isAudioBook)
+                {
+                    audio.Artists = FeaturedArtists.AddFromTitle(audio.Artists ?? [], trackTitle, IsLibraryArtist);
+                }
+
                 if (albumArtists.Length == 0)
                 {
                     // Album artists not provided, fall back to performers (artists).
@@ -613,6 +621,15 @@ namespace MediaBrowser.Providers.MediaInfo
 
             return items;
         }
+
+        // "Wisin & Yandel" is a duo of the library, "J Balvin & Ozuna" two guests
+        private bool IsLibraryArtist(string name)
+            => _libraryManager.GetItemIds(new InternalItemsQuery
+            {
+                IncludeItemTypes = [BaseItemKind.MusicArtist],
+                Name = name,
+                Limit = 1
+            }).Count > 0;
 
         // MusicBrainz IDs are multi-value tags, so we need to split them
         // However, our current provider can only have one single ID, which means we need to pick the first one
