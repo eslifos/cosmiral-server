@@ -369,6 +369,15 @@ namespace Emby.Server.Implementations.Library
         public UserItemData? GetUserData(User user, BaseItem item)
         {
             ArgumentNullException.ThrowIfNull(user);
+
+            // What was saved last, as GetUserDataBatch does: another instance of the same item (the one a playing
+            // session holds since playback started) keeps the rows it was loaded with, and reading those made each
+            // progress report save them again, undoing a favorite marked meanwhile
+            if (_cache.TryGet(GetCacheKey(user.InternalId, item.Id), out var cached))
+            {
+                return cached;
+            }
+
             var row = ResolveUserDataRow(item, item.UserData?.Where(e => e.UserId.Equals(user.Id)));
             return row is not null ? Map(row) : new UserItemData()
             {

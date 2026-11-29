@@ -3,7 +3,7 @@ namespace MediaBrowser.Model.Discovery;
 /// <summary>
 /// A YouTube trailer chosen in the language of the library.
 /// </summary>
-public class TrailerInfo
+public class DiscoveryTrailer
 {
     /// <summary>
     /// Gets or sets the YouTube video key.

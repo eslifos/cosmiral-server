@@ -652,13 +652,13 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
     }
 
     /// <inheritdoc />
-    public async Task<TrailerInfo?> GetTrailerAsync(int tmdbId, bool isSeries, string? language, string? country, string? originalLanguage, CancellationToken cancellationToken)
+    public async Task<DiscoveryTrailer?> GetTrailerAsync(int tmdbId, bool isSeries, string? language, string? country, string? originalLanguage, CancellationToken cancellationToken)
         => (await GetTrailerCandidatesAsync(tmdbId, isSeries, language, country, originalLanguage, cancellationToken).ConfigureAwait(false)).FirstOrDefault();
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<TrailerInfo>> GetTrailerCandidatesAsync(int tmdbId, bool isSeries, string? language, string? country, string? originalLanguage, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<DiscoveryTrailer>> GetTrailerCandidatesAsync(int tmdbId, bool isSeries, string? language, string? country, string? originalLanguage, CancellationToken cancellationToken)
     {
-        var candidates = new List<TrailerInfo>();
+        var candidates = new List<DiscoveryTrailer>();
         // Languages to try, best first
         var lang = string.IsNullOrEmpty(language) ? "en" : language;
         var baseLang = lang.Split('-')[0].ToLowerInvariant();
@@ -739,7 +739,7 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
             {
                 if (!candidates.Any(c => c.Key == video.Key))
                 {
-                    candidates.Add(new TrailerInfo { Key = video.Key!, Name = video.Name ?? string.Empty, Language = code });
+                    candidates.Add(new DiscoveryTrailer { Key = video.Key!, Name = video.Name ?? string.Empty, Language = code });
                 }
             }
 

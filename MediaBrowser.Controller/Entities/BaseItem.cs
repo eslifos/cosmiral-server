@@ -1407,14 +1407,16 @@ namespace MediaBrowser.Controller.Entities
                 }
             }
 
-            // Drop provider id tags ("{tmdb-123}", "[imdbid-tt1]") and dots from version labels.
+            // Drop provider id tags ("{tmdb-123}", "[imdbid-tt1]") from version labels, and the dots that separate
+            // words ("Open.Matte"); a dot between digits is a decimal point and stays ("1.0", "2.39").
             for (var i = 0; i < terms.Count; i++)
             {
-                var cleaned = System.Text.RegularExpressions.Regex.Replace(
+                var withoutTags = System.Text.RegularExpressions.Regex.Replace(
                     terms[i],
                     @"\s*[\{\[](tmdb|imdb|tvdb|tmdbid|imdbid|tvdbid)[-=][^\}\]]*[\}\]]",
                     string.Empty,
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase).Replace('.', ' ').Trim();
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var cleaned = System.Text.RegularExpressions.Regex.Replace(withoutTags, @"(?<!\d)\.|\.(?!\d)", " ").Trim();
                 if (cleaned.Length > 0)
                 {
                     terms[i] = cleaned;

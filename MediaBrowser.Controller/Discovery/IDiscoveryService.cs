@@ -101,7 +101,7 @@ public interface IDiscoveryService
     /// <param name="originalLanguage">The original language, if known.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The trailer, or <c>null</c>.</returns>
-    Task<TrailerInfo?> GetTrailerAsync(int tmdbId, bool isSeries, string? language, string? country, string? originalLanguage, CancellationToken cancellationToken);
+    Task<DiscoveryTrailer?> GetTrailerAsync(int tmdbId, bool isSeries, string? language, string? country, string? originalLanguage, CancellationToken cancellationToken);
 
     /// <summary>
     /// Gets the trailers to try, best first (same order as <see cref="GetTrailerAsync"/>), up to 6.
@@ -113,5 +113,5 @@ public interface IDiscoveryService
     /// <param name="originalLanguage">The original language, if known.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The candidates.</returns>
-    Task<IReadOnlyList<TrailerInfo>> GetTrailerCandidatesAsync(int tmdbId, bool isSeries, string? language, string? country, string? originalLanguage, CancellationToken cancellationToken);
+    Task<IReadOnlyList<DiscoveryTrailer>> GetTrailerCandidatesAsync(int tmdbId, bool isSeries, string? language, string? country, string? originalLanguage, CancellationToken cancellationToken);
 }

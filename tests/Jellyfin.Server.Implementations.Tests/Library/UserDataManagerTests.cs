@@ -248,6 +248,39 @@ public sealed class UserDataManagerTests : IDisposable
     }
 
     [Fact]
+    public void GetUserData_StaleInstanceAfterSave_ReturnsWhatWasSaved()
+    {
+        var item = CreateAudioBook();
+
+        using (var ctx = CreateDbContext())
+        {
+            ctx.Users.Add(_user);
+            ctx.BaseItems.Add(new BaseItemEntity { Id = item.Id, Type = typeof(AudioBook).FullName! });
+            ctx.UserData.Add(CreateUserDataRow(item, item.GetUserDataKeys()[0], 0));
+            ctx.SaveChanges();
+        }
+
+        // The instance a playing session holds, loaded before the favorite was marked
+        var playing = CreateAudioBook();
+        playing.Id = item.Id;
+        playing.UserData = new List<UserData> { CreateUserDataRow(playing, item.GetUserDataKeys()[0], 0) };
+
+        // Marked as favorite through another instance (the request of the heart)
+        var marked = _userDataManager.GetUserData(_user, item)!;
+        marked.IsFavorite = true;
+        _userDataManager.SaveUserData(_user, item, marked, UserDataSaveReason.UpdateUserRating, CancellationToken.None);
+
+        // A progress report reads through the playing instance and saves: the favorite stays
+        var progress = _userDataManager.GetUserData(_user, playing)!;
+        Assert.True(progress.IsFavorite);
+        progress.PlaybackPositionTicks = 50;
+        _userDataManager.SaveUserData(_user, playing, progress, UserDataSaveReason.PlaybackProgress, CancellationToken.None);
+
+        using var check = CreateDbContext();
+        Assert.All(check.UserData.Where(e => e.ItemId.Equals(item.Id)).ToList(), row => Assert.True(row.IsFavorite));
+    }
+
+    [Fact]
     public void GetUserData_NullUser_ThrowsArgumentNullException()
     {
         var item = CreateAudioBook();

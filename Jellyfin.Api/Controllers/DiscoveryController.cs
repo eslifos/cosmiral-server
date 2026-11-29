@@ -150,7 +150,7 @@ public class DiscoveryController : BaseJellyfinApiController
     [HttpGet("Trailer")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    public async Task<ActionResult<TrailerInfo>> GetTrailer([FromQuery] Guid? itemId, [FromQuery] int? tmdbId, [FromQuery] Guid? parentId, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<DiscoveryTrailer>> GetTrailer([FromQuery] Guid? itemId, [FromQuery] int? tmdbId, [FromQuery] Guid? parentId, CancellationToken cancellationToken = default)
     {
         var user = _userManager.GetUserById(User.GetUserId());
         if (user is null)
@@ -158,7 +158,7 @@ public class DiscoveryController : BaseJellyfinApiController
             return Unauthorized();
         }
 
-        TrailerInfo? trailer = null;
+        DiscoveryTrailer? trailer = null;
         if (itemId is Guid id)
         {
             var item = _libraryManager.GetItemById<BaseItem>(id, user);
@@ -204,7 +204,7 @@ public class DiscoveryController : BaseJellyfinApiController
     [HttpGet("Trailer/Ready")]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<TrailerInfo>> GetReadyTrailer([FromQuery] Guid? itemId, [FromQuery] int? tmdbId, [FromQuery] Guid? parentId, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<DiscoveryTrailer>> GetReadyTrailer([FromQuery] Guid? itemId, [FromQuery] int? tmdbId, [FromQuery] Guid? parentId, CancellationToken cancellationToken = default)
     {
         var user = _userManager.GetUserById(User.GetUserId());
         if (user is null)
@@ -212,7 +212,7 @@ public class DiscoveryController : BaseJellyfinApiController
             return Unauthorized();
         }
 
-        IReadOnlyList<TrailerInfo> candidates = [];
+        IReadOnlyList<DiscoveryTrailer> candidates = [];
         if (itemId is Guid id)
         {
             var item = _libraryManager.GetItemById<BaseItem>(id, user);
