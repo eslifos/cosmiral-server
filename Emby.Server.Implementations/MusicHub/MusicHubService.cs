@@ -14,6 +14,7 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Controller.MusicHub;
 using Microsoft.Extensions.Logging;
 
@@ -25,10 +26,14 @@ namespace Emby.Server.Implementations.MusicHub;
 /// </summary>
 public sealed class MusicHubService : IMusicHubService
 {
-    private const int FormatVersion = 1;
+    // 2: each song also keeps its album and how long it is (radios)
+    private const int FormatVersion = 2;
     private const int MinMoodTracks = 5;
     private const int MaxPerArtist = 3;
     private const int BatchSize = 400;
+
+    // The songs played most lately the radios look at (plays and the last two hours)
+    private const int MaxPlayedForRadio = 3000;
 
     private static readonly TimeSpan _folderCacheTime = TimeSpan.FromMinutes(10);
     private static readonly string[] _videoExtensions = [".m4v", ".mp4", ".mkv", ".webm", ".mov"];
@@ -70,6 +75,8 @@ public sealed class MusicHubService : IMusicHubService
     private readonly ILogger<MusicHubService> _logger;
     private readonly ConcurrentDictionary<string, (DateTime At, string[] Videos, string[] Songs)> _folders = new(StringComparer.Ordinal);
     private readonly object _loadLock = new();
+    private readonly IUserDataManager _userDataManager;
+    private RadioCache? _radioSongs;
     private Dictionary<Guid, Track>? _tracks;
 
     /// <summary>
@@ -78,10 +85,12 @@ public sealed class MusicHubService : IMusicHubService
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="paths">The application paths.</param>
     /// <param name="audio">The audio analyzer.</param>
+    /// <param name="userDataManager">The user data manager (favorites and plays, for the radios).</param>
     /// <param name="logger">The logger.</param>
-    public MusicHubService(ILibraryManager libraryManager, IApplicationPaths paths, IMusicAudioAnalyzer audio, ILogger<MusicHubService> logger)
+    public MusicHubService(ILibraryManager libraryManager, IApplicationPaths paths, IMusicAudioAnalyzer audio, IUserDataManager userDataManager, ILogger<MusicHubService> logger)
     {
         _libraryManager = libraryManager;
+        _userDataManager = userDataManager;
         _paths = paths;
         _audio = audio;
         _logger = logger;
@@ -146,7 +155,7 @@ public sealed class MusicHubService : IMusicHubService
         // Close to the mood, but not always the same songs in the same order
         var candidates = Tracks().Values
             .Where(t => string.Equals(t.Mood, centre.Key, StringComparison.Ordinal))
-            .OrderBy(t => Distance(t.Energy, t.Positivity, centre.Energy, centre.Positivity) + (Random.Shared.NextDouble() * 0.25))
+            .OrderBy(t => MusicRadio.Distance(t.Energy, t.Positivity, centre.Energy, centre.Positivity) + (Random.Shared.NextDouble() * 0.25))
             .Select(t => t.Id);
         return Visible(user, candidates, parentId, limit);
     }
@@ -162,8 +171,8 @@ public sealed class MusicHubService : IMusicHubService
 
         var perArtist = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var ranked = new List<Guid>();
-        var sound = _audio.Get(itemId);
-        foreach (var other in tracks.Values.Where(t => t.Id != itemId).OrderByDescending(t => Similarity(song, t, sound, _audio.Get(t.Id))))
+        var seed = ToRadio(song);
+        foreach (var other in tracks.Values.Where(t => t.Id != itemId).OrderByDescending(t => MusicRadio.Similarity(seed, ToRadio(t))))
         {
             // A mix of artists, not the whole album of the same one
             var artist = other.Artists.FirstOrDefault() ?? string.Empty;
@@ -182,6 +191,20 @@ public sealed class MusicHubService : IMusicHubService
         }
 
         return Visible(user, ranked, null, limit);
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<BaseItem> GetRadio(User user, MusicRadioRequest request)
+    {
+        var songs = RadioSongs();
+        var seedArtist = request.Kind == MusicRadioKind.Artist && request.SeedId is { } id && _libraryManager.GetItemById(id) is MusicArtist artist
+            ? artist.Name
+            : null;
+
+        // Some songs may be hidden for this user (another library, parental control): ask for more than needed
+        var asked = request.Kind == MusicRadioKind.Adventure ? request : request with { Limit = request.Limit * 2 };
+        var ids = MusicRadio.Next(songs, ListenerOf(user), asked, Random.Shared, seedArtist);
+        return Visible(user, ids, null, request.Limit);
     }
 
     /// <inheritdoc />
@@ -249,54 +272,67 @@ public sealed class MusicHubService : IMusicHubService
 
         energy = Math.Round(Math.Clamp(energy, 0, 1), 3);
         positivity = Math.Round(Math.Clamp(positivity, 0, 1), 3);
-        var mood = romantic && energy < 0.72 ? "romantic" : _moods.MinBy(m => Distance(energy, positivity, m.Energy, m.Positivity)).Key;
+        var mood = romantic && energy < 0.72 ? "romantic" : _moods.MinBy(m => MusicRadio.Distance(energy, positivity, m.Energy, m.Positivity)).Key;
         var artists = song.Artists?.Count > 0 ? song.Artists : song.AlbumArtists;
-        return new Track(song.Id, artists?.ToArray() ?? [], genres, song.ProductionYear, energy, positivity, mood);
+        var seconds = song.RunTimeTicks is long ticks ? Math.Round(TimeSpan.FromTicks(ticks).TotalSeconds) : (double?)null;
+        return new Track(song.Id, artists?.ToArray() ?? [], genres, song.ProductionYear, energy, positivity, mood, song.ParentId, seconds);
     }
 
     private static bool HasWord(string text, string[] words)
         => Array.Exists(words, w => text.Contains(w, StringComparison.OrdinalIgnoreCase));
 
-    private static double Distance(double energyA, double positivityA, double energyB, double positivityB)
-        => Math.Sqrt(Math.Pow(energyA - energyB, 2) + Math.Pow(positivityA - positivityB, 2));
-
-    /// <summary>Whether two keys sound well together: the same one, a neighbour on the wheel, or its relative.</summary>
-    private static bool KeysMatch(string a, string b)
+    /// <summary>What the radios know of the listener: favorites, plays and what was played in the last two hours.</summary>
+    private RadioListener ListenerOf(User user)
     {
-        if (string.Equals(a, b, StringComparison.Ordinal))
+        var favorites = _libraryManager.GetItemIds(new InternalItemsQuery(user)
         {
-            return true;
+            IncludeItemTypes = [BaseItemKind.Audio],
+            IsFavorite = true,
+            Recursive = true
+        }).ToHashSet();
+
+        var played = _libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = [BaseItemKind.Audio],
+            IsPlayed = true,
+            Recursive = true,
+            OrderBy = [(ItemSortBy.DatePlayed, Jellyfin.Database.Implementations.Enums.SortOrder.Descending)],
+            Limit = MaxPlayedForRadio,
+            DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+        });
+
+        var since = DateTime.UtcNow.AddHours(-2);
+        var counts = new Dictionary<Guid, int>();
+        var lately = new HashSet<Guid>();
+        foreach (var (itemId, data) in _userDataManager.GetUserDataBatch(played, user))
+        {
+            counts[itemId] = data.PlayCount;
+            if (data.LastPlayedDate >= since)
+            {
+                lately.Add(itemId);
+            }
         }
 
-        var numberA = int.Parse(a.AsSpan(0, a.Length - 1), CultureInfo.InvariantCulture);
-        var numberB = int.Parse(b.AsSpan(0, b.Length - 1), CultureInfo.InvariantCulture);
-        var apart = Math.Abs(numberA - numberB);
-        return a[^1] == b[^1] ? apart is 1 or 11 : apart == 0;
+        return new RadioListener(favorites, counts, lately);
     }
 
-    private static double SoundSimilarity(MusicAudioFeatures a, MusicAudioFeatures b)
+    /// <summary>The songs as the radios see them, made again only when the analysis changes.</summary>
+    private List<RadioSong> RadioSongs()
     {
-        double tempo = 0;
-        if (a.Bpm is double bpmA && b.Bpm is double bpmB)
+        var tracks = Tracks();
+        var cached = Volatile.Read(ref _radioSongs);
+        if (cached is not null && ReferenceEquals(cached.Source, tracks))
         {
-            // Half or double the speed also mixes well
-            var ratio = Math.Abs(Math.Log2(bpmA / bpmB));
-            tempo = Math.Max(0, 1 - (Math.Min(ratio, Math.Abs(ratio - 1)) / 0.12));
+            return cached.Songs;
         }
 
-        var character = 1 - ((Math.Abs(a.Energy - b.Energy) + Math.Abs(a.Danceability - b.Danceability) + Math.Abs(a.Brightness - b.Brightness) + Math.Abs(a.Acoustic - b.Acoustic)) / 4);
-        return (tempo * 1.4) + (KeysMatch(a.Camelot, b.Camelot) ? 0.9 : 0) + (character * 2.2);
+        var songs = tracks.Values.Select(ToRadio).ToList();
+        Volatile.Write(ref _radioSongs, new RadioCache(tracks, songs));
+        return songs;
     }
 
-    private static double Similarity(Track a, Track b, MusicAudioFeatures? soundA, MusicAudioFeatures? soundB)
-    {
-        var sharedGenres = a.Genres.Count(g => b.Genres.Contains(g, StringComparer.OrdinalIgnoreCase));
-        var genres = a.Genres.Length > 0 ? (double)sharedGenres / a.Genres.Length : 0;
-        var sameArtist = a.Artists.Intersect(b.Artists, StringComparer.OrdinalIgnoreCase).Any() ? 1 : 0;
-        var era = a.Year.HasValue && b.Year.HasValue ? Math.Max(0, 1 - (Math.Abs(a.Year.Value - b.Year.Value) / 15.0)) : 0;
-        var sound = soundA is not null && soundB is not null ? SoundSimilarity(soundA, soundB) : 0;
-        return (genres * 3) + (sameArtist * 1.2) + (era * 0.6) + ((1 - Distance(a.Energy, a.Positivity, b.Energy, b.Positivity)) * 2) + sound;
-    }
+    private RadioSong ToRadio(Track t)
+        => new(t.Id, t.AlbumId, t.Artists, t.Genres, t.Year, t.Energy, t.Positivity, t.Mood, t.Seconds, _audio.Get(t.Id));
 
     private (string[] Videos, string[] Songs) FilesIn(string folder)
     {
@@ -391,7 +427,9 @@ public sealed class MusicHubService : IMusicHubService
         }
     }
 
-    private sealed record Track(Guid Id, string[] Artists, string[] Genres, int? Year, double Energy, double Positivity, string Mood);
+    private sealed record Track(Guid Id, string[] Artists, string[] Genres, int? Year, double Energy, double Positivity, string Mood, Guid AlbumId, double? Seconds);
 
     private sealed record Store(int Version, List<Track> Tracks);
+
+    private sealed record RadioCache(Dictionary<Guid, Track> Source, List<RadioSong> Songs);
 }

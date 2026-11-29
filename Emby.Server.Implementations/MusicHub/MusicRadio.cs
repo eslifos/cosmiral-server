@@ -1,0 +1,437 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using MediaBrowser.Controller.MusicHub;
+
+namespace Emby.Server.Implementations.MusicHub;
+
+/// <summary>
+/// A song as the radio sees it: what the analysis says of it.
+/// </summary>
+/// <param name="Id">The song.</param>
+/// <param name="AlbumId">Its album.</param>
+/// <param name="Artists">Its artists.</param>
+/// <param name="Genres">Its genres.</param>
+/// <param name="Year">Its year.</param>
+/// <param name="Energy">How intense it is (0–1).</param>
+/// <param name="Positivity">How happy it is (0–1).</param>
+/// <param name="Mood">Its mood.</param>
+/// <param name="Seconds">How long it is, if known.</param>
+/// <param name="Sound">What the audio analysis measured (tempo, key…), if it was analyzed.</param>
+public sealed record RadioSong(
+    Guid Id,
+    Guid AlbumId,
+    IReadOnlyList<string> Artists,
+    IReadOnlyList<string> Genres,
+    int? Year,
+    double Energy,
+    double Positivity,
+    string Mood,
+    double? Seconds,
+    MusicAudioFeatures? Sound)
+{
+    /// <summary>Gets the main artist.</summary>
+    public string Artist => Artists.Count > 0 ? Artists[0] : string.Empty;
+}
+
+/// <summary>
+/// What the radio knows of the listener.
+/// </summary>
+/// <param name="Favorites">The songs marked as liked.</param>
+/// <param name="PlayCounts">How many times each played song was played.</param>
+/// <param name="PlayedLately">The songs played in the last two hours: they do not come back.</param>
+public sealed record RadioListener(IReadOnlySet<Guid> Favorites, IReadOnlyDictionary<Guid, int> PlayCounts, IReadOnlySet<Guid> PlayedLately)
+{
+    /// <summary>Gets a listener the radio knows nothing about.</summary>
+    public static RadioListener Nobody { get; } = new(new HashSet<Guid>(), new Dictionary<Guid, int>(), new HashSet<Guid>());
+
+    /// <summary>Gets how many times a song was played.</summary>
+    /// <param name="id">The song.</param>
+    /// <returns>The plays.</returns>
+    public int Plays(Guid id) => PlayCounts.GetValueOrDefault(id);
+}
+
+/// <summary>
+/// Endless radios on the analysis of the music (energy, positivity, mood, tempo and key): by song, artist, album, the
+/// whole library, deep cuts, years, from one song to another, mood and genre. Every radio keeps the artists apart (at
+/// most one every five songs), does not repeat what was played in the last two hours, skips intros and sketches
+/// (under a minute) and prefers keys that mix well with the song before.
+/// </summary>
+public static class MusicRadio
+{
+    /// <summary>A song shorter than this is an intro, a sketch or an interlude.</summary>
+    public const double MinSeconds = 60;
+
+    /// <summary>The songs in a row an artist does not come back in.</summary>
+    public const int ArtistSpacing = 5;
+
+    private const int Window = 40;
+
+    // The songs closest to each step of an adventure among which the one that follows is chosen
+    private const int AdventureNearest = 60;
+
+    /// <summary>
+    /// Gets the next songs of a radio.
+    /// </summary>
+    /// <param name="songs">Every analyzed song the listener can see.</param>
+    /// <param name="listener">What is known of the listener.</param>
+    /// <param name="request">The radio asked for.</param>
+    /// <param name="random">The randomness (fixed in tests).</param>
+    /// <param name="seedArtist">The name of the artist of an artist radio (its seed is the artist, not a song).</param>
+    /// <returns>The songs, in order.</returns>
+    public static IReadOnlyList<Guid> Next(IReadOnlyCollection<RadioSong> songs, RadioListener listener, MusicRadioRequest request, Random random, string? seedArtist = null)
+    {
+        var byId = songs.ToDictionary(s => s.Id);
+        var excluded = new HashSet<Guid>(request.ExcludeIds);
+        var playable = songs
+            .Where(s => !excluded.Contains(s.Id) && !listener.PlayedLately.Contains(s.Id) && !(s.Seconds < MinSeconds))
+            .ToList();
+
+        // The last songs of the queue keep their artists away, and the last one sets the key to follow
+        var recent = request.ExcludeIds.TakeLast(ArtistSpacing - 1).Select(id => byId.GetValueOrDefault(id)).OfType<RadioSong>().ToList();
+        var seed = request.SeedId is { } seedId ? byId.GetValueOrDefault(seedId) : null;
+
+        return request.Kind switch
+        {
+            MusicRadioKind.Adventure => Adventure(playable, seed, request.TargetId is { } t ? byId.GetValueOrDefault(t) : null, recent, request.Limit),
+            MusicRadioKind.TimeTravel => TimeTravel(playable, request.Decade, recent, request.Limit, random),
+            MusicRadioKind.Artist => Artist(songs, playable, listener, request, seedArtist, recent, random),
+            _ => Pick(Ranked(playable, songs, listener, request, seed, random), recent, request.Limit)
+        };
+    }
+
+    /// <summary>
+    /// How alike two songs are: genres, artist, era, mood and, when both were analyzed, tempo, key and character.
+    /// </summary>
+    /// <param name="a">A song.</param>
+    /// <param name="b">Another song.</param>
+    /// <returns>The higher, the more alike.</returns>
+    public static double Similarity(RadioSong a, RadioSong b)
+    {
+        // Loops, not LINQ: a radio compares every song of the library several times
+        var genres = a.Genres.Count > 0 ? (double)Shared(a.Genres, b.Genres) / a.Genres.Count : 0;
+        var sameArtist = Shared(a.Artists, b.Artists) > 0 ? 1 : 0;
+        var era = a.Year.HasValue && b.Year.HasValue ? Math.Max(0, 1 - (Math.Abs(a.Year.Value - b.Year.Value) / 15.0)) : 0;
+        var sound = a.Sound is not null && b.Sound is not null ? SoundSimilarity(a.Sound, b.Sound) : 0;
+        return (genres * 3) + (sameArtist * 1.2) + (era * 0.6) + ((1 - Distance(a.Energy, a.Positivity, b.Energy, b.Positivity)) * 2) + sound;
+    }
+
+    /// <summary>
+    /// Whether two keys (Camelot, "8A") sound well together: the same one, a neighbour on the wheel, or its relative.
+    /// </summary>
+    /// <param name="a">A key.</param>
+    /// <param name="b">Another key.</param>
+    /// <returns>True when they mix well.</returns>
+    public static bool KeysMatch(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (a.Length < 2 || b.Length < 2
+            || !int.TryParse(a.AsSpan(0, a.Length - 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var numberA)
+            || !int.TryParse(b.AsSpan(0, b.Length - 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var numberB))
+        {
+            return false;
+        }
+
+        var apart = Math.Abs(numberA - numberB);
+        return a[^1] == b[^1] ? apart is 1 or 11 : apart == 0;
+    }
+
+    /// <summary>The distance between two points of energy and positivity.</summary>
+    /// <param name="energyA">Energy of the first.</param>
+    /// <param name="positivityA">Positivity of the first.</param>
+    /// <param name="energyB">Energy of the second.</param>
+    /// <param name="positivityB">Positivity of the second.</param>
+    /// <returns>The distance.</returns>
+    public static double Distance(double energyA, double positivityA, double energyB, double positivityB)
+        => Math.Sqrt(Math.Pow(energyA - energyB, 2) + Math.Pow(positivityA - positivityB, 2));
+
+    private static int Shared(IReadOnlyList<string> a, IReadOnlyList<string> b)
+    {
+        var shared = 0;
+        for (var i = 0; i < a.Count; i++)
+        {
+            for (var j = 0; j < b.Count; j++)
+            {
+                if (string.Equals(a[i], b[j], StringComparison.OrdinalIgnoreCase))
+                {
+                    shared++;
+                    break;
+                }
+            }
+        }
+
+        return shared;
+    }
+
+    private static double SoundSimilarity(MusicAudioFeatures a, MusicAudioFeatures b)
+    {
+        double tempo = 0;
+        if (a.Bpm is double bpmA && b.Bpm is double bpmB && bpmA > 0 && bpmB > 0)
+        {
+            // Half or double the speed also mixes well
+            var ratio = Math.Abs(Math.Log2(bpmA / bpmB));
+            tempo = Math.Max(0, 1 - (Math.Min(ratio, Math.Abs(ratio - 1)) / 0.12));
+        }
+
+        var character = 1 - ((Math.Abs(a.Energy - b.Energy) + Math.Abs(a.Danceability - b.Danceability) + Math.Abs(a.Brightness - b.Brightness) + Math.Abs(a.Acoustic - b.Acoustic)) / 4);
+        return (tempo * 1.4) + (KeysMatch(a.Camelot, b.Camelot) ? 0.9 : 0) + (character * 2.2);
+    }
+
+    /// <summary>The candidates of a radio with their score, before keeping the artists apart.</summary>
+    private static IEnumerable<(RadioSong Song, double Score)> Ranked(
+        List<RadioSong> playable,
+        IReadOnlyCollection<RadioSong> all,
+        RadioListener listener,
+        MusicRadioRequest request,
+        RadioSong? seed,
+        Random random)
+    {
+        Func<RadioSong, double>? score = request.Kind switch
+        {
+            MusicRadioKind.Track when seed is not null => s => Similarity(seed, s),
+            MusicRadioKind.Album when request.SeedId is { } albumId => LikeAny(all.Where(s => s.AlbumId == albumId).Take(6).ToList(), excludeAlbum: albumId),
+            MusicRadioKind.Library => Library(all, listener, random),
+            MusicRadioKind.DeepCuts => DeepCuts(all, listener),
+            MusicRadioKind.Mood when !string.IsNullOrEmpty(request.Mood) => s => string.Equals(s.Mood, request.Mood, StringComparison.OrdinalIgnoreCase) ? 1 : double.NaN,
+            MusicRadioKind.Genre when !string.IsNullOrEmpty(request.Genre) => s => s.Genres.Any(g => g.Contains(request.Genre, StringComparison.OrdinalIgnoreCase)) ? 1 : double.NaN,
+            _ => null
+        };
+
+        if (score is null)
+        {
+            return [];
+        }
+
+        var (jitter, bonus) = Personality(request.Dj, seed);
+        return playable
+            .Where(s => s.Id != seed?.Id)
+            .Select(s => (Song: s, Base: score(s)))
+            .Where(c => !double.IsNaN(c.Base))
+            .Select(c => (c.Song, Score: c.Base + bonus(c.Song, listener) + (random.NextDouble() * jitter)))
+            .OrderByDescending(c => c.Score);
+    }
+
+    /// <summary>How alike a song is to the closest of some songs (an album, favorites), never one of the album itself.</summary>
+    private static Func<RadioSong, double> LikeAny(List<RadioSong> anchors, Guid? excludeAlbum = null)
+        => s => anchors.Count == 0 || s.AlbumId == excludeAlbum ? double.NaN : anchors.Max(a => Similarity(a, s));
+
+    /// <summary>The library: liked and most played songs first, and songs like them.</summary>
+    private static Func<RadioSong, double> Library(IReadOnlyCollection<RadioSong> all, RadioListener listener, Random random)
+    {
+        var loved = all
+            .Where(s => listener.Favorites.Contains(s.Id) || listener.Plays(s.Id) >= 3)
+            .OrderBy(_ => random.Next())
+            .Take(12)
+            .ToList();
+        var like = LikeAny(loved);
+        return s =>
+        {
+            var own = (listener.Favorites.Contains(s.Id) ? 3 : 0) + Math.Log(1 + listener.Plays(s.Id));
+            return loved.Count == 0 ? own : own + (like(s) / 3);
+        };
+    }
+
+    /// <summary>Songs played 0–2 times by the artists the listener likes.</summary>
+    private static Func<RadioSong, double> DeepCuts(IReadOnlyCollection<RadioSong> all, RadioListener listener)
+    {
+        var liked = all
+            .Where(s => listener.Favorites.Contains(s.Id) || listener.Plays(s.Id) >= 3)
+            .SelectMany(s => s.Artists)
+            .GroupBy(a => a, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        return s => listener.Plays(s.Id) > 2 || !s.Artists.Any(liked.ContainsKey)
+            ? double.NaN
+            : Math.Log(1 + s.Artists.Sum(a => liked.GetValueOrDefault(a))) - listener.Plays(s.Id);
+    }
+
+    /// <summary>40 % of the artist and 60 % of artists like it, mixed: A, O, O, A, O…</summary>
+    private static List<Guid> Artist(IReadOnlyCollection<RadioSong> all, List<RadioSong> playable, RadioListener listener, MusicRadioRequest request, string? seedArtist, List<RadioSong> recent, Random random)
+    {
+        // Started from a song, the radio of its artist
+        var seedSong = request.SeedId is { } id ? all.FirstOrDefault(s => s.Id == id) : null;
+        var name = seedArtist ?? seedSong?.Artist ?? string.Empty;
+        if (name.Length == 0)
+        {
+            return [];
+        }
+
+        bool IsOwn(RadioSong s) => s.Artists.Contains(name, StringComparer.OrdinalIgnoreCase);
+        var own = all.Where(IsOwn).ToList();
+        var (jitter, bonus) = Personality(request.Dj, seedSong);
+        var anchors = own.OrderBy(_ => random.Next()).Take(6).ToList();
+        var like = LikeAny(anchors);
+
+        var mine = playable.Where(IsOwn)
+            .OrderByDescending(s => Math.Log(1 + listener.Plays(s.Id)) + (listener.Favorites.Contains(s.Id) ? 1 : 0) + (random.NextDouble() * (1 + jitter)))
+            .ToList();
+        var others = Pick(
+            playable.Where(s => !IsOwn(s)).Select(s => (s, like(s) + bonus(s, listener) + (random.NextDouble() * jitter))).OrderByDescending(c => c.Item2),
+            recent,
+            request.Limit);
+
+        var result = new List<Guid>(request.Limit);
+        int m = 0, o = 0;
+        for (var i = 0; result.Count < request.Limit && (m < mine.Count || o < others.Count); i++)
+        {
+            // Two of every five are the artist's: positions 0 and 3
+            var wantOwn = i % 5 is 0 or 3;
+            if ((wantOwn && m < mine.Count) || o >= others.Count)
+            {
+                result.Add(mine[m++].Id);
+            }
+            else
+            {
+                result.Add(others[o++]);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>By year from the oldest, within a decade or the whole library, a few songs of each year.</summary>
+    private static List<Guid> TimeTravel(List<RadioSong> playable, int? decade, List<RadioSong> recent, int limit, Random random)
+    {
+        var start = recent.LastOrDefault()?.Year ?? decade ?? int.MinValue;
+        var candidates = playable
+            .Where(s => s.Year.HasValue && (decade is null || (s.Year >= decade && s.Year < decade + 10)) && s.Year >= start)
+            .GroupBy(s => s.Year!.Value)
+            .OrderBy(g => g.Key)
+            .SelectMany(g => g.OrderBy(_ => random.Next()).Take(3))
+            .Select((s, i) => (s, (double)-i));
+        return Pick(candidates, recent, limit);
+    }
+
+    /// <summary>From one song to another: each step closer in energy, positivity and tempo, in a key that follows.</summary>
+    private static List<Guid> Adventure(List<RadioSong> playable, RadioSong? from, RadioSong? to, List<RadioSong> recent, int limit)
+    {
+        if (from is null || to is null)
+        {
+            return [];
+        }
+
+        var result = new List<Guid>(limit);
+        var taken = new List<RadioSong>(recent) { from };
+        var pool = playable.Where(s => s.Id != from.Id && s.Id != to.Id).ToList();
+        for (var step = 1; step < limit && pool.Count > 0; step++)
+        {
+            var t = (double)step / limit;
+            var energy = Lerp(from.Energy, to.Energy, t);
+            var positivity = Lerp(from.Positivity, to.Positivity, t);
+            var bpm = from.Sound?.Bpm is double a && to.Sound?.Bpm is double b ? Lerp(a, b, t) : (double?)null;
+            var previous = taken[^1];
+
+            // The closest few to this step (one pass over the library), then the one that fits after the previous
+            var closest = new PriorityQueue<RadioSong, double>(AdventureNearest + 1, Comparer<double>.Create((x, y) => y.CompareTo(x)));
+            foreach (var s in pool)
+            {
+                var distance = Distance(s.Energy, s.Positivity, energy, positivity)
+                    + (bpm is double target && s.Sound?.Bpm is double own ? Math.Abs(own - target) / 200 : 0.1);
+                closest.Enqueue(s, distance);
+                if (closest.Count > AdventureNearest)
+                {
+                    closest.Dequeue();
+                }
+            }
+
+            var near = closest.UnorderedItems.ToList();
+            var next = near
+                .Where(c => !TooSoon(c.Element, taken))
+                .OrderBy(c => c.Priority - (KeysFollow(previous, c.Element) ? 0.08 : 0))
+                .Select(c => c.Element)
+                .FirstOrDefault();
+            if (next is null)
+            {
+                break;
+            }
+
+            result.Add(next.Id);
+            taken.Add(next);
+            pool.Remove(next);
+        }
+
+        result.Add(to.Id);
+        return result;
+    }
+
+    /// <summary>
+    /// Takes the best songs keeping each artist away for <see cref="ArtistSpacing"/> songs and, among the best ones,
+    /// the one whose key follows the song before.
+    /// </summary>
+    private static List<Guid> Pick(IEnumerable<(RadioSong Song, double Score)> ranked, List<RadioSong> recent, int limit)
+    {
+        var result = new List<Guid>(limit);
+        var taken = new List<RadioSong>(recent);
+        var window = new List<(RadioSong Song, double Score)>(Window);
+        using var source = ranked.GetEnumerator();
+        var more = true;
+        while (result.Count < limit)
+        {
+            while (more && window.Count < Window)
+            {
+                more = source.MoveNext();
+                if (more)
+                {
+                    window.Add(source.Current);
+                }
+            }
+
+            var previous = taken.LastOrDefault();
+            var choice = window
+                .Where(c => !TooSoon(c.Song, taken))
+                .Select(c => (c.Song, Score: c.Score + (previous is not null && KeysFollow(previous, c.Song) ? 0.5 : 0)))
+                .OrderByDescending(c => c.Score)
+                .Select(c => c.Song)
+                .FirstOrDefault();
+            if (choice is null)
+            {
+                if (!more || window.Count == 0)
+                {
+                    break;
+                }
+
+                // Every song in the window is of a recent artist: look further
+                window.RemoveAt(0);
+                continue;
+            }
+
+            result.Add(choice.Id);
+            taken.Add(choice);
+            window.RemoveAll(c => c.Song.Id == choice.Id);
+        }
+
+        return result;
+    }
+
+    private static bool TooSoon(RadioSong song, List<RadioSong> taken)
+    {
+        for (var i = Math.Max(0, taken.Count - (ArtistSpacing - 1)); i < taken.Count; i++)
+        {
+            if (Shared(taken[i].Artists, song.Artists) > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool KeysFollow(RadioSong a, RadioSong b)
+        => a.Sound is { } x && b.Sound is { } y && KeysMatch(x.Camelot, y.Camelot);
+
+    private static double Lerp(double a, double b, double t) => a + ((b - a) * t);
+
+    /// <summary>How much randomness the DJ allows and what it prefers.</summary>
+    private static (double Jitter, Func<RadioSong, RadioListener, double> Bonus) Personality(MusicDj dj, RadioSong? seed) => dj switch
+    {
+        MusicDj.Explorer => (1.2, (s, l) => l.Plays(s.Id) == 0 ? 0.8 : -Math.Log(1 + l.Plays(s.Id)) / 2),
+        MusicDj.Energy => (0.4, (s, _) => ((s.Sound?.Danceability ?? s.Energy) + s.Energy) * 1.5),
+        MusicDj.Decades => (0.5, (s, _) => seed?.Year is int y && s.Year is int own ? Math.Min(Math.Abs(own - y), 30) / 15.0 : 0),
+        MusicDj.Calm => (0.4, (s, _) => (1 - s.Energy) * 2.5),
+        _ => (0.15, (_, _) => 0)
+    };
+}

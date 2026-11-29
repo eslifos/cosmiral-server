@@ -47,6 +47,14 @@ public interface IMusicHubService
     IReadOnlyList<BaseItem> GetSimilar(User user, Guid itemId, int limit);
 
     /// <summary>
+    /// Gets the next songs of an endless radio that the user can see.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="request">The radio and what is already in the queue.</param>
+    /// <returns>The songs, in the order to play them.</returns>
+    IReadOnlyList<BaseItem> GetRadio(User user, MusicRadioRequest request);
+
+    /// <summary>
     /// Gets the analysis of a song.
     /// </summary>
     /// <param name="itemId">The song.</param>

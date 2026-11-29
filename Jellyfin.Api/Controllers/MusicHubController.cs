@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
+using Jellyfin.Api.ModelBinders;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Database.Implementations.Entities;
@@ -99,6 +100,65 @@ public class MusicHubController : BaseJellyfinApiController
         }
 
         return Song(itemId, user) is null ? NotFound() : Ok(Write(_music.GetSimilar(user, itemId, Math.Clamp(limit, 1, MaxTracks)), user));
+    }
+
+    /// <summary>
+    /// Gets the next songs of an endless radio. The queue already played or waiting goes in excludeIds, in order: those
+    /// songs do not come back, and the last ones keep their artists apart and set the key to follow.
+    /// </summary>
+    /// <param name="kind">track, artist, album, library, deepcuts, timetravel, adventure, mood or genre.</param>
+    /// <param name="seedId">The song, artist or album it starts from (the song an adventure starts from).</param>
+    /// <param name="targetId">The song an adventure goes to.</param>
+    /// <param name="decade">The decade of a time travel (1990); every year when missing.</param>
+    /// <param name="mood">The mood of a mood radio.</param>
+    /// <param name="genre">The genre of a genre radio.</param>
+    /// <param name="dj">The personality of the DJ: faithful, explorer, energy, decades or calm.</param>
+    /// <param name="excludeIds">The songs of the queue, in order.</param>
+    /// <param name="limit">How many songs.</param>
+    /// <response code="200">Songs returned (none when the seed is missing or nothing fits).</response>
+    /// <response code="400">Unknown kind of radio or DJ, or a seed that the radio needs is missing.</response>
+    /// <returns>The songs, in order.</returns>
+    [HttpGet("Radio/{kind}")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult<IReadOnlyList<BaseItemDto>> GetRadio(
+        [FromRoute] string kind,
+        [FromQuery] Guid? seedId,
+        [FromQuery] Guid? targetId,
+        [FromQuery] int? decade,
+        [FromQuery] string? mood,
+        [FromQuery] string? genre,
+        [FromQuery] string? dj,
+        [FromQuery, ModelBinder(typeof(CommaDelimitedCollectionModelBinder))] Guid[] excludeIds,
+        [FromQuery] int limit = 20)
+    {
+        var user = CurrentUser();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        if (!Enum.TryParse<MusicRadioKind>(kind, true, out var radio) || !Enum.IsDefined(radio))
+        {
+            return BadRequest("Unknown kind of radio");
+        }
+
+        var personality = MusicDj.Faithful;
+        if (!string.IsNullOrEmpty(dj) && (!Enum.TryParse(dj, true, out personality) || !Enum.IsDefined(personality)))
+        {
+            return BadRequest("Unknown DJ");
+        }
+
+        var needsSeed = radio is MusicRadioKind.Track or MusicRadioKind.Artist or MusicRadioKind.Album or MusicRadioKind.Adventure;
+        if ((needsSeed && seedId is null) || (radio == MusicRadioKind.Adventure && targetId is null)
+            || (radio == MusicRadioKind.Mood && string.IsNullOrWhiteSpace(mood)) || (radio == MusicRadioKind.Genre && string.IsNullOrWhiteSpace(genre)))
+        {
+            return BadRequest("This radio needs its seed");
+        }
+
+        var request = new MusicRadioRequest(radio, seedId, targetId, decade, mood, genre, personality, excludeIds, Math.Clamp(limit, 1, MaxTracks));
+        return Ok(Write(_music.GetRadio(user, request), user));
     }
 
     /// <summary>
