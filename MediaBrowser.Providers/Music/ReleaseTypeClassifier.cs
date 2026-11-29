@@ -44,7 +44,10 @@ public static partial class ReleaseTypeClassifier
             return fromTag.Value;
         }
 
-        if (tags.IsCompilation || albumArtists.Any(a => _variousArtists.Contains(a.Trim(), StringComparer.OrdinalIgnoreCase)))
+        // The compilation mark only counts on an album without its own artist: taggers and stores put it on
+        // whole libraries (an album by Blink-182, a single by Iggy Azalea)
+        if ((tags.IsCompilation && albumArtists.Count == 0)
+            || albumArtists.Any(a => _variousArtists.Contains(a.Trim(), StringComparer.OrdinalIgnoreCase)))
         {
             return ReleaseType.Compilation;
         }

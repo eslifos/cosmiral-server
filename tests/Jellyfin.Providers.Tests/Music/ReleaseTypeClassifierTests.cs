@@ -103,8 +103,19 @@ public class ReleaseTypeClassifierTests
         => Assert.Equal(ReleaseType.Compilation, ReleaseTypeClassifier.Classify("September 2021", [albumArtist], 37, ReleaseTypeTags.None));
 
     [Fact]
-    public void Classify_MarkedAsCompilation_IsACompilation()
-        => Assert.Equal(ReleaseType.Compilation, ReleaseTypeClassifier.Classify("Now 80", _artist, 40, new ReleaseTypeTags(null, true, null)));
+    public void Classify_MarkedAsCompilationWithoutArtist_IsACompilation()
+        => Assert.Equal(ReleaseType.Compilation, ReleaseTypeClassifier.Classify("Now 80", [], 40, new ReleaseTypeTags(null, true, null)));
+
+    [Theory]
+    [InlineData("California (Deluxe Edition)", 16, 16, ReleaseType.Album)]
+    [InlineData("Beg For It (Feat. Mo)", 1, 1, ReleaseType.Single)]
+    [InlineData("Brand New Moves Ep", 5, 5, ReleaseType.EP)]
+    public void Classify_MarkedAsCompilationWithItsArtist_IsWhatItIs(string name, int songs, int trackTotal, ReleaseType expected)
+    {
+        // Real files of a library where the tagger marked everything as part of a compilation
+        var tags = new ReleaseTypeTags(null, true, trackTotal);
+        Assert.Equal(expected, ReleaseTypeClassifier.Classify(name, _artist, songs, tags));
+    }
 
     [Fact]
     public void Classify_NoName_ByNumberOfSongs()
