@@ -14,6 +14,7 @@ using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
+using MediaBrowser.Model.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using BaseItemDto = MediaBrowser.Controller.Entities.BaseItem;
@@ -155,6 +156,22 @@ public class ItemPersistenceService : IItemPersistenceService
         context.TrickplayInfos.WhereOneOrMany(relatedItems, e => e.ItemId).ExecuteDelete();
         context.SaveChanges();
         transaction.Commit();
+    }
+
+    /// <inheritdoc />
+    public void SaveReleaseTypes(IReadOnlyDictionary<Guid, ReleaseType> releaseTypes)
+    {
+        using var context = _dbProvider.CreateDbContext();
+
+        // One short UPDATE per kind of release, of that column only
+        foreach (var kind in releaseTypes.GroupBy(p => p.Value))
+        {
+            var ids = kind.Select(p => p.Key).ToArray();
+            var value = (int)kind.Key;
+            context.BaseItems
+                .WhereOneOrMany(ids, e => e.Id)
+                .ExecuteUpdate(e => e.SetProperty(f => f.ReleaseType, value));
+        }
     }
 
     /// <inheritdoc />

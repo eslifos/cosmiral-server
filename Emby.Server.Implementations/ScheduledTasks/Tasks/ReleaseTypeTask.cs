@@ -22,7 +22,8 @@ namespace Emby.Server.Implementations.ScheduledTasks.Tasks;
 /// </summary>
 public class ReleaseTypeTask : IScheduledTask
 {
-    private const int SaveEvery = 500;
+    // Saved by small batches: what is classified stays even if the task stops, and each write is short
+    private const int SaveEvery = 100;
 
     private readonly IItemPersistenceService _persistenceService;
     private readonly ILibraryManager _libraryManager;
@@ -76,7 +77,7 @@ public class ReleaseTypeTask : IScheduledTask
 
         _logger.LogInformation("Classifying the kind of release of {Count} music albums", albums.Count);
 
-        var toSave = new List<BaseItem>();
+        var toSave = new Dictionary<Guid, ReleaseType>();
         for (var i = 0; i < albums.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -85,13 +86,14 @@ public class ReleaseTypeTask : IScheduledTask
             var songs = album.Tracks.ToList();
             if (songs.Count > 0)
             {
+                // Also the album in memory, which is what the API answers with
                 album.ReleaseType = ReleaseTypeTagReader.ClassifyAlbum(album, songs, _logger);
-                toSave.Add(album);
+                toSave[album.Id] = album.ReleaseType.Value;
             }
 
             if (toSave.Count >= SaveEvery)
             {
-                _persistenceService.SaveItems(toSave, cancellationToken);
+                _persistenceService.SaveReleaseTypes(toSave);
                 toSave.Clear();
             }
 
@@ -100,7 +102,7 @@ public class ReleaseTypeTask : IScheduledTask
 
         if (toSave.Count > 0)
         {
-            _persistenceService.SaveItems(toSave, cancellationToken);
+            _persistenceService.SaveReleaseTypes(toSave);
         }
 
         progress.Report(100);

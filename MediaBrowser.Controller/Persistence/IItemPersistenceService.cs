@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.Entities;
+using MediaBrowser.Model.Entities;
 
 namespace MediaBrowser.Controller.Persistence;
 
@@ -23,6 +24,13 @@ public interface IItemPersistenceService
     /// <param name="items">The items to save.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     void SaveItems(IReadOnlyList<BaseItem> items, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Saves only the kind of release of music albums: classifying a whole library neither rewrites every album
+    /// (long writes that make the server wait) nor puts back what changed in them meanwhile.
+    /// </summary>
+    /// <param name="releaseTypes">The kind of release of each album, by its id.</param>
+    void SaveReleaseTypes(IReadOnlyDictionary<Guid, ReleaseType> releaseTypes);
 
     /// <summary>
     /// Saves image info for an item.
