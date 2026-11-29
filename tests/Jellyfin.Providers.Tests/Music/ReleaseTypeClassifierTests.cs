@@ -90,6 +90,48 @@ public class ReleaseTypeClassifierTests
     }
 
     [Theory]
+    [InlineData("Todo Lo Que Soy En Vivo", ReleaseType.Live)]
+    [InlineData("The Very Best Of Shawn Colvin", ReleaseType.Compilation)]
+    [InlineData("Awake (Remixes)", ReleaseType.Remix)]
+    [InlineData("Motor Sport - Single", ReleaseType.Album)]
+    [InlineData("Vértigo", ReleaseType.Album)]
+    public void Classify_TagSaysOnlyAlbum_TheNameStillTellsLiveCompilationOrRemixes(string name, ReleaseType expected)
+    {
+        // MusicBrainz tags without the secondary type: "Album" and nothing else
+        var tags = new ReleaseTypeTags("Album", false, 15);
+        Assert.Equal(expected, ReleaseTypeClassifier.Classify(name, _artist, 15, tags));
+    }
+
+    [Theory]
+    [InlineData("Number Ones", 18, ReleaseType.Compilation)]
+    [InlineData("Dance With Me - Single", 1, ReleaseType.Single)]
+    [InlineData("Beg For It (Feat. Mo)", 1, ReleaseType.Single)]
+    [InlineData("Unplugged", 14, ReleaseType.Live)]
+    public void Classify_CopyrightSaysCompilation_UnlessTheNameSaysWhatItIs(string name, int songs, ReleaseType expected)
+    {
+        var tags = new ReleaseTypeTags(null, false, songs, CopyrightSaysCompilation: true);
+        Assert.Equal(expected, ReleaseTypeClassifier.Classify(name, _artist, songs, tags));
+    }
+
+    [Theory]
+    [InlineData("Complete Clapton", 37, ReleaseType.Compilation)]
+    [InlineData("The Complete Recordings", 40, ReleaseType.Compilation)]
+    [InlineData("Concierto Virtual En Tiempos De Covid-19 Desde El Coliseo De Puerto Rico", 17, ReleaseType.Live)]
+    [InlineData("The Concert In Central Park", 21, ReleaseType.Live)]
+    [InlineData("Concierto De Aranjuez", 9, ReleaseType.Album)]
+    [InlineData("Completely", 12, ReleaseType.Album)]
+    public void Classify_MoreRealNames(string name, int songs, ReleaseType expected)
+        => Assert.Equal(expected, ReleaseTypeClassifier.Classify(name, _artist, songs, ReleaseTypeTags.None));
+
+    [Theory]
+    [InlineData("This Compilation ℗ 2007 Polydor Ltd. (UK)", true)]
+    [InlineData("℗ Esta compilación 2015 Sony Music", true)]
+    [InlineData("℗ 2017 Dreamville/Interscope", false)]
+    [InlineData(null, false)]
+    public void FromFields_ReadsTheCompilationOfTheCopyright(string? copyright, bool expected)
+        => Assert.Equal(expected, ReleaseTypeTagReader.FromFields(new Dictionary<string, string>(), null, copyright).CopyrightSaysCompilation);
+
+    [Theory]
     [InlineData("")]
     [InlineData("  ")]
     [InlineData("something else")]

@@ -12,7 +12,8 @@ namespace MediaBrowser.Providers.Music;
 /// <param name="ReleaseTypeTag">The RELEASETYPE or "MusicBrainz Album Type" tag ("album", "single", "album; live"…), if any.</param>
 /// <param name="IsCompilation">Whether the files are marked as part of a compilation.</param>
 /// <param name="TrackTotal">How many songs the release has according to the tags (the files present can be fewer).</param>
-public sealed record ReleaseTypeTags(string? ReleaseTypeTag, bool IsCompilation, int? TrackTotal)
+/// <param name="CopyrightSaysCompilation">Whether the label wrote "This Compilation ℗" in the copyright.</param>
+public sealed record ReleaseTypeTags(string? ReleaseTypeTag, bool IsCompilation, int? TrackTotal, bool CopyrightSaysCompilation = false)
 {
     /// <summary>
     /// Gets the hints of files that say nothing.
@@ -39,7 +40,7 @@ public static partial class ReleaseTypeClassifier
     public static ReleaseType Classify(string? name, IReadOnlyList<string> albumArtists, int trackCount, ReleaseTypeTags tags)
     {
         var fromTag = FromTag(tags.ReleaseTypeTag);
-        if (fromTag.HasValue)
+        if (fromTag.HasValue && fromTag != ReleaseType.Album)
         {
             return fromTag.Value;
         }
@@ -53,6 +54,14 @@ public static partial class ReleaseTypeClassifier
         }
 
         var fromName = FromName(name ?? string.Empty);
+
+        // A tag that only says "album" lacks the secondary types the name can still tell ("Todo Lo Que Soy En
+        // Vivo" is tagged just "Album"); it is not a single or an EP whatever its name
+        if (fromTag == ReleaseType.Album)
+        {
+            return fromName is ReleaseType.Live or ReleaseType.Compilation or ReleaseType.Remix ? fromName.Value : ReleaseType.Album;
+        }
+
         if (fromName.HasValue)
         {
             return fromName.Value;
@@ -64,6 +73,9 @@ public static partial class ReleaseTypeClassifier
         {
             >= 1 and <= 3 => ReleaseType.Single,
             >= 4 and <= 6 => ReleaseType.EP,
+            // The label marks its compilations in the copyright: "This Compilation ℗ 2007 Polydor" (a single taken
+            // from one says it too, and stays a single)
+            _ when tags.CopyrightSaysCompilation => ReleaseType.Compilation,
             _ => ReleaseType.Album
         };
     }
@@ -169,12 +181,13 @@ public static partial class ReleaseTypeClassifier
     private static partial Regex Remixes();
 
     // "(Live)", "(Medley - Live At Mmva 09)", "(En Vivo)", "(Ao Vivo)", "Itunes Live From Soho", "Ribbed - Live In A Dive",
-    // "Meet You There Tour Live"; not "Live Your Life" or "Alive"
-    [GeneratedRegex(@"[(\[][^)\]]*\blive\b[^)\]]*[)\]]|\b(en\s+vivo|ao\s+vivo|en\s+directo|unplugged|desenchufado)\b|\blive\s+(at|from)\b|^live\s+(in|en|desde)\b|\s[-–—]\s*live\b|\btour\s+live\b|\blive\s+tour\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // "Meet You There Tour Live", "The Concert In Central Park", "Concierto Virtual… Desde El Coliseo"; not "Live Your
+    // Life", "Alive" or "Concierto de Aranjuez" (a piece)
+    [GeneratedRegex(@"[(\[][^)\]]*\blive\b[^)\]]*[)\]]|\b(en\s+vivo|ao\s+vivo|en\s+directo|unplugged|desenchufado)\b|\blive\s+(at|from)\b|^live\s+(in|en|desde)\b|\s[-–—]\s*live\b|\btour\s+live\b|\blive\s+tour\b|\bconcert\b|\bconcierto\s+(virtual|en|desde)\b",RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Live();
 
     // "Greatest Hits", "The Best Of Enya", "BTS, THE BEST", "Just The Hits", "The Essential Doors Hits", "The Ultimate Collection",
-    // "Grandes Éxitos"; not "Best Of You" or "Best Friend"
-    [GeneratedRegex(@"\b(greatest\s+hits|grandes\s+[ée]xitos|sus\s+(mejores|[ée]xitos)|lo\s+mejor\s+de|the\s+(very\s+)?best\s+of|the\s+best\s*$|the\s+best\s+hits|(best|latest|biggest)\s+hits|just\s+the\s+hits|decade\s+of\s+hits|hits\s*$|essentials?|anthology|antolog[íi]a|collection|colecci[óo]n|the\s+singles|[ée]xitos|compilation|recopilaci[óo]n)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // "Grandes Éxitos", "Complete Clapton", "The Complete Recordings"; not "Best Of You" or "Best Friend"
+    [GeneratedRegex(@"\b(greatest\s+hits|grandes\s+[ée]xitos|sus\s+(mejores|[ée]xitos)|lo\s+mejor\s+de|the\s+(very\s+)?best\s+of|the\s+best\s*$|the\s+best\s+hits|(best|latest|biggest)\s+hits|just\s+the\s+hits|decade\s+of\s+hits|hits\s*$|essentials?|anthology|antolog[íi]a|collection|colecci[óo]n|the\s+singles|[ée]xitos|compilation|recopilaci[óo]n|the\s+complete)\b|^complete\s",RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Compilation();
 }

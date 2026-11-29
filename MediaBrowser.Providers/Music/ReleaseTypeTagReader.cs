@@ -55,7 +55,7 @@ public static class ReleaseTypeTagReader
     public static ReleaseTypeTags Read(string path)
     {
         var track = new Track(path);
-        return FromFields(track.AdditionalFields, track.TrackTotal);
+        return FromFields(track.AdditionalFields, track.TrackTotal, track.Copyright);
     }
 
     /// <summary>
@@ -63,8 +63,9 @@ public static class ReleaseTypeTagReader
     /// </summary>
     /// <param name="fields">The additional fields, as ATL reads them (the key can have a prefix, like "----:com.apple.iTunes:").</param>
     /// <param name="trackTotal">The total of songs of the release, 0 if unknown.</param>
+    /// <param name="copyright">The copyright of the song, where labels write "This Compilation ℗".</param>
     /// <returns>What the tags say.</returns>
-    public static ReleaseTypeTags FromFields(IDictionary<string, string> fields, int? trackTotal)
+    public static ReleaseTypeTags FromFields(IDictionary<string, string> fields, int? trackTotal, string? copyright = null)
     {
         string? releaseType = null;
         var isCompilation = false;
@@ -82,7 +83,11 @@ public static class ReleaseTypeTagReader
             }
         }
 
-        return new ReleaseTypeTags(releaseType, isCompilation, trackTotal is > 0 ? trackTotal : null);
+        var copyrightSaysCompilation = copyright is not null
+            && (copyright.Contains("this compilation", StringComparison.OrdinalIgnoreCase)
+                || copyright.Contains("esta compilación", StringComparison.OrdinalIgnoreCase));
+
+        return new ReleaseTypeTags(releaseType, isCompilation, trackTotal is > 0 ? trackTotal : null, copyrightSaysCompilation);
     }
 
     // "----:com.apple.iTunes:MusicBrainz Album Type" → "musicbrainz album type"; "track.releasetype" (MKA) → "releasetype"
