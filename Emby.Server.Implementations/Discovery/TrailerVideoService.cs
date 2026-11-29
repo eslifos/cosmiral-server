@@ -221,19 +221,30 @@ public sealed partial class TrailerVideoService : ITrailerVideoService, IDisposa
         }
     }
 
+    /// <summary>
+    /// Where yt-dlp finds ffmpeg to join the picture and the sound of a trailer. Only a full path is passed: a bare name
+    /// ("ffmpeg", how the server is set up to find it in the PATH) is taken by yt-dlp as a file that does not exist,
+    /// and then it leaves them apart and the trailer is never ready.
+    /// </summary>
+    /// <param name="encoderPath">The ffmpeg the server uses.</param>
+    /// <returns>The arguments for yt-dlp, none to let it look in the PATH.</returns>
+    internal static string[] FfmpegLocationArgs(string? encoderPath)
+        => !string.IsNullOrWhiteSpace(encoderPath) && Path.IsPathRooted(encoderPath)
+            ? ["--ffmpeg-location", encoderPath]
+            : [];
+
     private async Task<string?> TryDownloadAsync(string key, string work, string format)
     {
-        var args = new[]
+        var args = new List<string>
         {
             "--no-playlist", "--no-warnings", "--no-progress", "--no-part",
             "-f", format,
-            "--merge-output-format", "mp4",
-            "--ffmpeg-location", _mediaEncoder.EncoderPath ?? "ffmpeg",
-            "-o", Path.Combine(work, "video.%(ext)s"),
-            "https://www.youtube.com/watch?v=" + key
+            "--merge-output-format", "mp4"
         };
+        args.AddRange(FfmpegLocationArgs(_mediaEncoder.EncoderPath));
+        args.AddRange(["-o", Path.Combine(work, "video.%(ext)s"), "https://www.youtube.com/watch?v=" + key]);
 
-        var (ok, output) = await RunAsync(YtDlpPath, args, _downloadTimeout).ConfigureAwait(false);
+        var (ok, output) = await RunAsync(YtDlpPath, [.. args], _downloadTimeout).ConfigureAwait(false);
         var file = Directory.EnumerateFiles(work, "video.*").FirstOrDefault(f => f.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase));
         if (!ok || file is null)
         {
