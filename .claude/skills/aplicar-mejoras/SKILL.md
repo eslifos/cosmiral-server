@@ -32,6 +32,9 @@ Los informes y el avance viven en el repositorio de la web (`eslifos/jellyfin-we
 
 ## 3. Hacerla
 
+0. **Lee la matriz de dispositivos** (`ux-review/matriz-dispositivos.md` de `jellyfin-web`, o `curl -fsSL $B/matriz-dispositivos.md`): la fila de la mejora en la sección 6 dice qué comprobar y en qué aparatos.
+   - Lo que hace el servidor lo consumen todos los aparatos: celulares, iPhone, tabletas, navegadores, la app de TV y aparatos sin servicios de Google (Fire TV).
+   - Por eso las respuestas de la API deben funcionar con todos los clientes: formatos de audio y video según el perfil de cada dispositivo, imágenes al tamaño pedido, y tiempos de respuesta de 1.5 s o menos en bibliotecas grandes.
 1. **Lee el prompt completo** del informe y trátalo como la instrucción principal. Si el código cambió desde que se escribió, adáptate al código actual y anota la diferencia.
 2. **Sigue el estilo del proyecto:**
    - C# con la configuración de análisis del repositorio (`jellyfin.ruleset`, `.editorconfig`): documentación XML en lo público, `CultureInfo.InvariantCulture` donde corresponda, `async` con `CancellationToken`.
@@ -42,20 +45,32 @@ Los informes y el avance viven en el repositorio de la web (`eslifos/jellyfin-we
 
 ## 4. Comprobarla
 
-```bash
-dotnet build Jellyfin.sln
-dotnet test Jellyfin.sln --no-build
-```
+No la des por hecha si algo falla. Si una prueba falla por algo que no tocaste, dilo con la salida.
 
-- No la des por hecha si algo falla.
-- Si una prueba falla por algo que no tocaste, dilo con la salida.
-- Si `dotnet` no está instalado, dilo y no marques la mejora como hecha.
-- Si hay un servidor de prueba disponible (`COSMIC_URL`, `COSMIC_USER`, `COSMIC_PASS`) con el cambio desplegado, llama a los endpoints nuevos con `curl` y muestra un ejemplo de la respuesta.
+1. **Compilación y pruebas:**
+   ```bash
+   dotnet build Jellyfin.sln
+   dotnet test Jellyfin.sln --no-build
+   ```
+   Si `dotnet` no está instalado, dilo y no marques la mejora como hecha.
+2. **Tiempos y forma de la API:** con un servidor de prueba que tenga el cambio desplegado (`COSMIC_URL`, `COSMIC_USER`, `COSMIC_PASS`), llama a los endpoints nuevos o cambiados con `curl -w '%{time_total}'`. Mide el tiempo (≤ 1.5 s en la biblioteca real) y muestra un ejemplo de la respuesta.
+3. **Verificación por dispositivo:** una vez desplegado, desde `jellyfin-web` corre las áreas de la fila de la matriz. Por ejemplo:
+   - `node ux-review/scripts/verificar.cjs --area musica` para radios y mezclas;
+   - `--area recorrido` para consultas lentas.
+
+   Las metas deben quedar ✅. Si todavía no está desplegado, di que la verificación queda pendiente y qué áreas correr después.
+4. **Clientes diferentes:** si el cambio afecta la reproducción (perfiles, transcodificación, subtítulos, audio), deja la lista de pruebas manuales de la sección 7 para Chrome, Edge, Firefox, Safari en iPhone y la app de TV, porque cada uno reproduce formatos distintos.
 
 ## 5. Cerrar
 
 1. **Commit** en la rama actual, con un mensaje en español que diga qué cambia y que mencione la mejora (por ejemplo "Radios infinitas por canción, artista y biblioteca (informe música, MC1)").
-2. **Avance:** marca la mejora en `.claude/progreso-servidor.md` como "Hecho" con el hash del commit (o "Parcial" con lo que falta), en el mismo commit o en uno inmediato.
+2. **Avance:** marca la mejora en `.claude/progreso-servidor.md` con los estados de la sección 8 de la matriz:
+   - **"Hecho en simulación":** compila y pasa las pruebas, pero falta desplegar y verificar en los aparatos;
+   - **"Hecho":** desplegado y verificado;
+   - **"Hecho (falta X)":** solo falta el aparato X;
+   - **"Parcial":** falta parte, con el motivo.
+
+   Agrega el hash del commit, en el mismo commit o en uno inmediato.
 3. **Push:** sube la rama solo si el usuario lo pidió en esta sesión.
 4. **Responde al usuario con:**
    - qué cambió;
