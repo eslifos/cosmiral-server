@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations;
 using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Extensions.Json;
 using MediaBrowser.Common.Configuration;
@@ -16,6 +17,7 @@ using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Controller.MusicHub;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Emby.Server.Implementations.MusicHub;
@@ -75,6 +77,7 @@ public sealed class MusicHubService : IMusicHubService
 
     private readonly ILibraryManager _libraryManager;
     private readonly IApplicationPaths _paths;
+    private readonly IDbContextFactory<JellyfinDbContext> _dbProvider;
     private readonly IMusicAudioAnalyzer _audio;
     private readonly ILogger<MusicHubService> _logger;
     private readonly ConcurrentDictionary<string, (DateTime At, string[] Videos, string[] Songs)> _folders = new(StringComparer.Ordinal);
@@ -96,9 +99,11 @@ public sealed class MusicHubService : IMusicHubService
     /// <param name="audio">The audio analyzer.</param>
     /// <param name="userDataManager">The user data manager (favorites and plays, for the radios).</param>
     /// <param name="userManager">The user manager (whose mixes to make).</param>
+    /// <param name="dbProvider">The database (the songs each user does not like).</param>
     /// <param name="logger">The logger.</param>
-    public MusicHubService(ILibraryManager libraryManager, IApplicationPaths paths, IMusicAudioAnalyzer audio, IUserDataManager userDataManager, IUserManager userManager, ILogger<MusicHubService> logger)
+    public MusicHubService(ILibraryManager libraryManager, IApplicationPaths paths, IMusicAudioAnalyzer audio, IUserDataManager userDataManager, IUserManager userManager, IDbContextFactory<JellyfinDbContext> dbProvider, ILogger<MusicHubService> logger)
     {
+        _dbProvider = dbProvider;
         _userManager = userManager;
         _libraryManager = libraryManager;
         _userDataManager = userDataManager;
@@ -211,7 +216,7 @@ public sealed class MusicHubService : IMusicHubService
     /// <inheritdoc />
     public IReadOnlyList<BaseItem> GetRadio(User user, MusicRadioRequest request)
     {
-        var songs = RadioSongs();
+        var songs = Liked(RadioSongs(), user);
         var seedArtist = request.Kind == MusicRadioKind.Artist && request.SeedId is { } id && _libraryManager.GetItemById(id) is MusicArtist artist
             ? artist.Name
             : null;
@@ -241,7 +246,7 @@ public sealed class MusicHubService : IMusicHubService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var user = users[i];
-            var mixes = MusicMixes.Build(songs, MixListenerOf(user), addedLately, now, Random.Shared).ToList();
+            var mixes = MusicMixes.Build(Liked(songs, user), MixListenerOf(user), addedLately, now, Random.Shared).ToList();
 
             // The weekly discovery is made on Mondays and lasts the week
             if (!mixes.Any(m => m.Kind == MusicMixKind.Weekly)
@@ -281,14 +286,22 @@ public sealed class MusicHubService : IMusicHubService
     public IReadOnlyList<BaseItem> GetMixSongs(User user, string mixId)
     {
         var mix = GetMixes(user).FirstOrDefault(m => string.Equals(m.Id, mixId, StringComparison.OrdinalIgnoreCase));
-        return mix is null ? [] : Visible(user, mix.SongIds, null, mix.SongIds.Count);
+        if (mix is null)
+        {
+            return [];
+        }
+
+        // Made before a song was marked: it leaves the mix at once
+        var disliked = DislikedOf(user);
+        var ids = mix.SongIds.Where(id => !disliked.Contains(id)).ToList();
+        return Visible(user, ids, null, ids.Count);
     }
 
     /// <inheritdoc />
     public IReadOnlyList<MusicSmartListInfo> GetSmartLists(User user)
     {
         var lists = SmartListsOf(user);
-        var songs = RadioSongs();
+        var songs = Liked(RadioSongs(), user);
         var byId = songs.ToDictionary(s => s.Id);
         var listener = MixListenerOf(user);
         var added = AddedDates();
@@ -360,7 +373,7 @@ public sealed class MusicHubService : IMusicHubService
         }
 
         // Chosen again every time it is opened: always what the rules say today
-        var ids = MusicSmartLists.Choose(RadioSongs(), MixListenerOf(user), AddedDates(), list, DateTime.UtcNow, Random.Shared);
+        var ids = MusicSmartLists.Choose(Liked(RadioSongs(), user), MixListenerOf(user), AddedDates(), list, DateTime.UtcNow, Random.Shared);
         return Visible(user, ids, null, ids.Count);
     }
 
@@ -557,6 +570,27 @@ public sealed class MusicHubService : IMusicHubService
         }
 
         return new RadioListener(favorites, counts, lately);
+    }
+
+    /// <summary>
+    /// The songs a user marked "I don't like" (a low rating; "I like" is a high one): they do not come back in their
+    /// radios, mixes or smart lists.
+    /// </summary>
+    private HashSet<Guid> DislikedOf(User user)
+    {
+        using var context = _dbProvider.CreateDbContext();
+        return context.UserData
+            .AsNoTracking()
+            .Where(d => d.UserId.Equals(user.Id) && d.Rating != null && d.Rating < UserItemData.MinLikeValue)
+            .Select(d => d.ItemId)
+            .ToHashSet();
+    }
+
+    /// <summary>The songs without those the user does not like.</summary>
+    private List<RadioSong> Liked(List<RadioSong> songs, User user)
+    {
+        var disliked = DislikedOf(user);
+        return disliked.Count == 0 ? songs : songs.Where(s => !disliked.Contains(s.Id)).ToList();
     }
 
     /// <summary>The songs as the radios see them, made again only when the analysis changes.</summary>
