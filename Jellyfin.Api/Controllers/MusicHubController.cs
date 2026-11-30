@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
 using Jellyfin.Api.ModelBinders;
+using Jellyfin.Api.Models.MusicHubDtos;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Database.Implementations.Entities;
@@ -139,6 +141,31 @@ public class MusicHubController : BaseJellyfinApiController
 
         var songs = _music.GetMixSongs(user, mixId);
         return songs.Count == 0 ? NotFound() : Ok(Write(songs, user));
+    }
+
+    /// <summary>
+    /// Gets the most played songs of an artist on the server (the plays of every user added up), with their plays;
+    /// when nobody played the artist yet, the songs of their newest releases with 0 plays.
+    /// </summary>
+    /// <param name="artistId">The artist.</param>
+    /// <param name="limit">How many songs.</param>
+    /// <response code="200">Songs returned.</response>
+    /// <returns>The songs, the most played first.</returns>
+    [HttpGet("Artists/{artistId}/Popular")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult<IReadOnlyList<MusicPopularSong>> GetPopular([FromRoute] Guid artistId, [FromQuery] int limit = 10)
+    {
+        var user = CurrentUser();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        var popular = _music.GetPopular(user, artistId, Math.Clamp(limit, 1, 50));
+        var items = Write(popular.Select(p => p.Song).ToList(), user);
+        IReadOnlyList<MusicPopularSong> songs = items.Select((item, i) => new MusicPopularSong(item, popular[i].Plays)).ToList();
+        return Ok(songs);
     }
 
     /// <summary>

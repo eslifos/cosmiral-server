@@ -110,6 +110,16 @@ public interface IMusicHubService
     IReadOnlyList<BaseItem>? GetSmartListSongs(User user, Guid listId);
 
     /// <summary>
+    /// Gets the most played songs of an artist on the server (the plays of every user added up) that the user can
+    /// see; when nobody played the artist yet, the songs of their newest releases.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="artistId">The artist.</param>
+    /// <param name="limit">How many songs.</param>
+    /// <returns>The songs with their plays, the most played first.</returns>
+    IReadOnlyList<(BaseItem Song, int Plays)> GetPopular(User user, Guid artistId, int limit);
+
+    /// <summary>
     /// Gets the analysis of a song.
     /// </summary>
     /// <param name="itemId">The song.</param>

@@ -361,6 +361,47 @@ public sealed class MusicHubService : IMusicHubService
     }
 
     /// <inheritdoc />
+    public IReadOnlyList<(BaseItem Song, int Plays)> GetPopular(User user, Guid artistId, int limit)
+    {
+        // The plays are kept per user: those of everyone, for what is popular on this server
+        var plays = new Dictionary<Guid, int>();
+        foreach (var listener in _userManager.GetUsers())
+        {
+            var played = _libraryManager.GetItemList(new InternalItemsQuery(listener)
+            {
+                IncludeItemTypes = [BaseItemKind.Audio],
+                ArtistIds = [artistId],
+                IsPlayed = true,
+                Recursive = true,
+                OrderBy = [(ItemSortBy.PlayCount, Jellyfin.Database.Implementations.Enums.SortOrder.Descending)],
+                Limit = 50,
+                DtoOptions = new MediaBrowser.Controller.Dto.DtoOptions(false)
+            });
+            foreach (var (itemId, data) in _userDataManager.GetUserDataBatch(played, listener))
+            {
+                plays[itemId] = plays.GetValueOrDefault(itemId) + Math.Max(1, data.PlayCount);
+            }
+        }
+
+        var ranked = plays.OrderByDescending(p => p.Value).Select(p => p.Key).ToList();
+        var songs = Visible(user, ranked, null, limit);
+        if (songs.Count == 0)
+        {
+            // Nobody played them yet: the newest first
+            songs = _libraryManager.GetItemList(new InternalItemsQuery(user)
+            {
+                IncludeItemTypes = [BaseItemKind.Audio],
+                ArtistIds = [artistId],
+                Recursive = true,
+                OrderBy = [(ItemSortBy.PremiereDate, Jellyfin.Database.Implementations.Enums.SortOrder.Descending), (ItemSortBy.IndexNumber, Jellyfin.Database.Implementations.Enums.SortOrder.Ascending)],
+                Limit = limit
+            }).ToList();
+        }
+
+        return songs.Select(s => (s, plays.GetValueOrDefault(s.Id))).ToList();
+    }
+
+    /// <inheritdoc />
     public MusicAnalysis? GetAnalysis(Guid itemId)
         => Tracks().TryGetValue(itemId, out var t) ? new MusicAnalysis(t.Energy, t.Positivity, t.Mood, t.Genres, t.Year, _audio.Get(itemId)) : null;
 
