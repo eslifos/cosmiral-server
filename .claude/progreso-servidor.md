@@ -12,6 +12,7 @@ Lo actualiza `/aplicar-mejoras` en este repositorio. Los informes están en `esl
 | MC1 · Motor de radios | Hecho en simulación (pruebas ✅ con biblioteca de ejemplo; 13–360 ms con 70,000 canciones; desplegado; falta llamarlo desde la web, MC2) | 7ce1d3bbcf |
 | MC3 · Mezclas personalizadas (tarea programada y `/MusicHub/Mixes`) | Hecho (desplegado; 5 usuarios en 18 s; la web las muestra en el Inicio) | a0c7f4b570 |
 | MC4 · Listas inteligentes (parte del servidor) | Hecho (desplegado; /MusicHub/SmartLists con 4 ejemplos por usuario; se eligen al abrirlas) | 440e06d485 |
+| MD1 · Página de artista (parte del servidor) | Hecho (desplegado; /MusicHub/Artists/{id}/Popular suma las reproducciones de todos; integración 129 ✅) | 762455e831 |
 | ME2 · Tu año en música (datos) | Pendiente | |
 
 ## TV (`2026-11-26-tv.md`)
