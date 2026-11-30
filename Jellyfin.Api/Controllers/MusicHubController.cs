@@ -169,6 +169,45 @@ public class MusicHubController : BaseJellyfinApiController
     }
 
     /// <summary>
+    /// Gets the year of the user in music: minutes, songs and artists, and the most played songs, albums, artists and
+    /// genres (the songs played last that year, with their plays).
+    /// </summary>
+    /// <param name="year">The year; this one if not given.</param>
+    /// <param name="top">How many in each list.</param>
+    /// <response code="200">Summary returned.</response>
+    /// <returns>The summary of the year.</returns>
+    [HttpGet("Year")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult<MusicYearDto> GetYear([FromQuery] int? year = null, [FromQuery] int top = 5)
+    {
+        var user = CurrentUser();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        var which = year ?? DateTime.Now.Year;
+        var summary = _music.GetYear(user, which, Math.Clamp(top, 1, 20));
+        var options = new DtoOptions(false) { EnableImages = true };
+
+        IReadOnlyList<MusicYearTop> Items(IReadOnlyList<YearTop> tops) => tops
+            .Select(t => (Top: t, Item: Guid.TryParse(t.Key, out var id) ? _libraryManager.GetItemById(id) : null))
+            .Where(p => p.Item is not null && p.Item.IsVisible(user))
+            .Select(p => new MusicYearTop(_dtoService.GetBaseItemDto(p.Item!, options, user), p.Item!.Name, p.Top.Plays, p.Top.Minutes))
+            .ToList();
+
+        IReadOnlyList<MusicYearTop> artists = summary.TopArtists.Select(t =>
+        {
+            var artist = _libraryManager.GetArtist(t.Key, options);
+            return new MusicYearTop(artist is null ? null : _dtoService.GetBaseItemDto(artist, options, user), t.Key, t.Plays, t.Minutes);
+        }).ToList();
+        IReadOnlyList<MusicYearTop> genres = summary.TopGenres.Select(t => new MusicYearTop(null, t.Key, t.Plays, t.Minutes)).ToList();
+
+        return Ok(new MusicYearDto(which, summary.Minutes, summary.Plays, summary.Songs, summary.Artists, Items(summary.TopSongs), Items(summary.TopAlbums), artists, genres));
+    }
+
+    /// <summary>
     /// Gets the smart lists of the user with how many songs their rules choose now. The first time, four examples:
     /// for running, added this month, the 100 most played and the never played of the favorite artists.
     /// </summary>

@@ -402,6 +402,37 @@ public sealed class MusicHubService : IMusicHubService
     }
 
     /// <inheritdoc />
+    public YearSummary GetYear(User user, int year, int top)
+    {
+        var played = _libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = [BaseItemKind.Audio],
+            IsPlayed = true,
+            Recursive = true
+        });
+        var byId = played.OfType<Audio>().ToDictionary(i => i.Id);
+        var songs = new List<YearSong>();
+        foreach (var (itemId, data) in _userDataManager.GetUserDataBatch(played, user))
+        {
+            // The year of its last play (the date is kept in UTC)
+            if (data.LastPlayedDate is not { } last || last.ToLocalTime().Year != year)
+            {
+                continue;
+            }
+
+            if (!byId.TryGetValue(itemId, out var song))
+            {
+                continue;
+            }
+
+            var artist = song.AlbumArtists.FirstOrDefault() ?? song.Artists.FirstOrDefault();
+            songs.Add(new YearSong(song.Id, Math.Max(1, data.PlayCount), song.RunTimeTicks ?? 0, song.AlbumEntity?.Id, artist, song.Genres));
+        }
+
+        return MusicYear.Build(songs, top);
+    }
+
+    /// <inheritdoc />
     public MusicAnalysis? GetAnalysis(Guid itemId)
         => Tracks().TryGetValue(itemId, out var t) ? new MusicAnalysis(t.Energy, t.Positivity, t.Mood, t.Genres, t.Year, _audio.Get(itemId)) : null;
 

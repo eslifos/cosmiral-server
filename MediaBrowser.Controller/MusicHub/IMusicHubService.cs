@@ -120,6 +120,16 @@ public interface IMusicHubService
     IReadOnlyList<(BaseItem Song, int Plays)> GetPopular(User user, Guid artistId, int limit);
 
     /// <summary>
+    /// Gets the year of a listener in music: the songs they played last that year, with how many times they played
+    /// each (Jellyfin keeps one count per song, from the first time it was played).
+    /// </summary>
+    /// <param name="user">The listener.</param>
+    /// <param name="year">The year.</param>
+    /// <param name="top">How many in each list of the most played.</param>
+    /// <returns>The summary of the year.</returns>
+    YearSummary GetYear(User user, int year, int top);
+
+    /// <summary>
     /// Gets the analysis of a song.
     /// </summary>
     /// <param name="itemId">The song.</param>
