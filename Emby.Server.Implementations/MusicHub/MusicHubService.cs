@@ -26,6 +26,10 @@ namespace Emby.Server.Implementations.MusicHub;
 /// </summary>
 public sealed class MusicHubService : IMusicHubService
 {
+    private static readonly TimeSpan YearKeptFor = TimeSpan.FromHours(6);
+
+    private readonly ConcurrentDictionary<(Guid User, int Year, int Top), (DateTime At, YearSummary Summary)> _years = new();
+
     // 2: each song also keeps its album and how long it is (radios)
     private const int FormatVersion = 2;
     private const int MinMoodTracks = 5;
@@ -403,6 +407,20 @@ public sealed class MusicHubService : IMusicHubService
 
     /// <inheritdoc />
     public YearSummary GetYear(User user, int year, int top)
+    {
+        // It changes little in a day and asks for every song the listener played: kept for a while
+        var key = (user.Id, year, top);
+        if (_years.TryGetValue(key, out var known) && DateTime.UtcNow - known.At < YearKeptFor)
+        {
+            return known.Summary;
+        }
+
+        var summary = BuildYear(user, year, top);
+        _years[key] = (DateTime.UtcNow, summary);
+        return summary;
+    }
+
+    private YearSummary BuildYear(User user, int year, int top)
     {
         var played = _libraryManager.GetItemList(new InternalItemsQuery(user)
         {
