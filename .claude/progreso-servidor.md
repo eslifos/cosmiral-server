@@ -13,6 +13,7 @@ Lo actualiza `/aplicar-mejoras` en este repositorio. Los informes están en `esl
 | MC3 · Mezclas personalizadas (tarea programada y `/MusicHub/Mixes`) | Hecho (desplegado; 5 usuarios en 18 s; la web las muestra en el Inicio) | a0c7f4b570 |
 | MC4 · Listas inteligentes (parte del servidor) | Hecho (desplegado; /MusicHub/SmartLists con 4 ejemplos por usuario; se eligen al abrirlas) | 440e06d485 |
 | ME2 · Tu año en música (parte del servidor) | Hecho (desplegado; GET /MusicHub/Year, guardado 6 h por usuario; 4 pruebas ✅, 1192 del proyecto ✅) | b831d9d895, eafcfed6a6 |
+| ME3 · Radio en vivo (parte del servidor) | Hecho (desplegado; /MusicHub/LiveRadio: búsqueda en radio-browser.info guardada 1 h, favoritas por usuario en live-radio-favorites.json, sonido y logo a través del servidor sin abrir direcciones de la red de la casa; 14 pruebas ✅, 1206 del proyecto ✅) | efdf6e7b9a |
 | MA4 · Consultas lentas (parte del servidor) | Diagnosticado, sin cambio de código: la base (2.9 GB) vive en el RAID5 /mnt/respaldos compartido con Plex, Sonarr y Radarr; arreglo al 100 %, 48 % de espera de disco y 3.6 GB en swap. El usuario decidió no moverla al SSD. Borrado el respaldo jellyfin.db.antes-releasetype (2.8 GB) | — |
 | Error visto en MD2 · Artistas "By <compositor> - <intérpretes>" | Hecho (desplegado; la tarea de artistas invitados los separó al arrancar; 621 pruebas de proveedores ✅) | 976f771416 |
 | MD1 · Página de artista (parte del servidor) | Hecho (desplegado; /MusicHub/Artists/{id}/Popular suma las reproducciones de todos; integración 129 ✅) | 762455e831 |
