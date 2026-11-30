@@ -47,4 +47,19 @@ public class FeaturedArtistsTests
         Assert.Same(artists, FeaturedArtists.AddFromTitle(artists, "Beg For It (Feat. Mo)"));
         Assert.Equal(["Dj Snake", "Mr Hudson"], FeaturedArtists.AddFromTitle(["Dj Snake"], "Here Comes The Night (Feat. Mr Hudson) [Shockone Remix]"));
     }
+
+    [Fact]
+    public void WithoutCredits_ThePerformersAfterTheComposer()
+    {
+        Assert.Equal(["Il Volo", "Plácido Domingo"], FeaturedArtists.WithoutCredits(["By Giuseppe Verdi - Il Volo & Plácido Domingo"]));
+        Assert.Equal(["Il Volo", "Plácido Domingo", "Marcello Rota"], FeaturedArtists.WithoutCredits(["By Ernesto De Curtis - Il Volo, Plácido Domingo & Marcello Rota"]));
+        Assert.Equal(["Il Volo", "Marcello Rota"], FeaturedArtists.WithoutCredits(["By Enrico Cannio - Il Volo & Marcello Rota", "Il Volo"]));
+    }
+
+    [Fact]
+    public void WithoutCredits_OtherNamesStay()
+    {
+        string[] artists = ["By An Ion", "Bon Jovi - Live"];
+        Assert.Same(artists, FeaturedArtists.WithoutCredits(artists));
+    }
 }

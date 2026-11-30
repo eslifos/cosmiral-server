@@ -17,7 +17,9 @@ namespace Emby.Server.Implementations.ScheduledTasks.Tasks;
 
 /// <summary>
 /// Adds to the artists of the songs already in the library the guests of their titles ("Starstrukk (feat. Katy
-/// Perry)"), so the page of each guest shows the song in "Appears on". New songs get them when they are scanned.
+/// Perry)"), so the page of each guest shows the song in "Appears on", and takes out the credits written in their
+/// artists ("By Giuseppe Verdi - Il Volo &amp; Plácido Domingo" are Il Volo and Plácido Domingo). New songs get both
+/// when they are scanned.
 /// </summary>
 public class FeaturedArtistsTask : IScheduledTask
 {
@@ -85,6 +87,7 @@ public class FeaturedArtistsTask : IScheduledTask
                 Recursive = true,
                 IsVirtualItem = false
             }))
+            .Concat(CreditedSongs())
             .OfType<Audio>()
             .DistinctBy(s => s.Id)
             .ToList();
@@ -98,10 +101,11 @@ public class FeaturedArtistsTask : IScheduledTask
 
             var song = songs[i];
             var artists = song.Artists ?? [];
-            var withGuests = FeaturedArtists.AddFromTitle(artists, song.Name, name => IsArtist(name, known));
+            var performing = FeaturedArtists.WithoutCredits(artists, name => IsArtist(name, known));
+            var withGuests = FeaturedArtists.AddFromTitle(performing, song.Name, name => IsArtist(name, known));
             if (!ReferenceEquals(withGuests, artists) && !song.IsLocked && !song.LockedFields.Contains(MediaBrowser.Model.Entities.MetadataField.Cast))
             {
-                guests.UnionWith(withGuests.Skip(artists.Count));
+                guests.UnionWith(withGuests.Where(name => !artists.Contains(name, StringComparer.OrdinalIgnoreCase)));
                 song.Artists = withGuests;
                 toSave.Add(song);
             }
@@ -130,6 +134,25 @@ public class FeaturedArtistsTask : IScheduledTask
         _logger.LogInformation("Guest artists added to the songs that name them: {Guests} guests", guests.Count);
         progress.Report(100);
         return Task.CompletedTask;
+    }
+
+    // The songs of the artists named "By …": their credits are taken out
+    private IEnumerable<BaseItem> CreditedSongs()
+    {
+        var credited = _libraryManager.GetItemIds(new InternalItemsQuery
+        {
+            IncludeItemTypes = [BaseItemKind.MusicArtist],
+            NameStartsWith = "By "
+        });
+        return credited.Count == 0
+            ? []
+            : _libraryManager.GetItemList(new InternalItemsQuery
+            {
+                IncludeItemTypes = [BaseItemKind.Audio],
+                ArtistIds = [.. credited],
+                Recursive = true,
+                IsVirtualItem = false
+            });
     }
 
     private bool IsArtist(string name, Dictionary<string, bool> known)

@@ -54,6 +54,37 @@ public static partial class FeaturedArtists
         return missing.Count == 0 ? artists : [.. artists, .. missing];
     }
 
+    /// <summary>
+    /// Takes out the credit some stores write before the performers in the artists of a song: "By Giuseppe Verdi -
+    /// Il Volo &amp; Plácido Domingo" are Il Volo and Plácido Domingo (Verdi is the composer).
+    /// </summary>
+    /// <param name="artists">The artists of the song.</param>
+    /// <param name="isArtist">Whether a name is an artist of the library.</param>
+    /// <returns>The performers, or the same list when no artist has a credit.</returns>
+    public static IReadOnlyList<string> WithoutCredits(IReadOnlyList<string> artists, Func<string, bool>? isArtist = null)
+    {
+        if (!artists.Any(a => Credit().IsMatch(a)))
+        {
+            return artists;
+        }
+
+        var names = new List<string>();
+        foreach (var artist in artists)
+        {
+            var credit = Credit().Match(artist);
+            IEnumerable<string> performers = credit.Success ? SplitNames(credit.Groups["names"].Value, isArtist) : [artist];
+            foreach (var name in performers)
+            {
+                if (!names.Contains(name, StringComparer.OrdinalIgnoreCase))
+                {
+                    names.Add(name);
+                }
+            }
+        }
+
+        return names;
+    }
+
     // "A, B & C" → A, B, C. "&", "y" and "and" join two guests ("J Balvin & Ozuna") unless the whole is an artist of the
     // library ("Wisin & Yandel") or the second part is a band ("Emily Haines & The Soft Skeleton")
     private static IEnumerable<string> SplitNames(string text, Func<string, bool>? isArtist)
@@ -84,6 +115,10 @@ public static partial class FeaturedArtists
 
     [GeneratedRegex(@"\s&\s|\s+y\s+|\s+and\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Ampersand();
+
+    // "By <composer> - <performers>"
+    [GeneratedRegex(@"^\s*by\s+\S.*?\s+-\s+(?<names>\S.*?)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Credit();
 
     // What a bracket after a guest can hold that is not a name: "[Remix]", "Radio Edit"
     [GeneratedRegex(@"\b(remix|edit|version|versi[oó]n|mix|live|en vivo|acoustic|ac[uú]stico)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

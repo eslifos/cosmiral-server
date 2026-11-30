@@ -352,10 +352,11 @@ namespace MediaBrowser.Providers.MediaInfo
                 }
 
                 // "Song (feat. X)": X is an artist of the song too, so its page shows it in "Appears on" (not of the
-                // album: the album artists were taken above)
+                // album: the album artists were taken above). "By <composer> - <performers>" are the performers.
                 if (!isAudioBook)
                 {
-                    audio.Artists = FeaturedArtists.AddFromTitle(audio.Artists ?? [], trackTitle, IsLibraryArtist);
+                    var performing = FeaturedArtists.WithoutCredits(audio.Artists ?? [], IsLibraryArtist);
+                    audio.Artists = FeaturedArtists.AddFromTitle(performing, trackTitle, IsLibraryArtist);
                 }
 
                 if (albumArtists.Length == 0)
