@@ -47,6 +47,9 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
     private static readonly TimeSpan _retryMissingAfter = TimeSpan.FromDays(30);
     private static readonly JsonSerializerOptions _lrclibJson = new() { PropertyNameCaseInsensitive = true };
 
+    // The lyrics found go on arriving: the index of the search is prepared again after this, while the old one answers
+    private static readonly TimeSpan _indexKeptFor = TimeSpan.FromMinutes(30);
+
     private readonly ILibraryManager _libraryManager;
     private readonly ILyricManager _lyricManager;
     private readonly ILyricParser[] _parsers;
@@ -54,6 +57,10 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
     private readonly IApplicationPaths _paths;
     private readonly ILogger<MusicLyricsService> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _indexGate = new(1, 1);
+    private IReadOnlyList<LyricsEntry>? _index;
+    private DateTime _indexAt;
+    private int _indexing;
     private readonly object _missLock = new();
     private ConcurrentDictionary<Guid, Miss>? _misses;
     private DateTime _nextRequest = DateTime.MinValue;
@@ -224,7 +231,126 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
     }
 
     /// <inheritdoc />
-    public void Dispose() => _gate.Dispose();
+    public async Task<IReadOnlyList<MusicLyricsMatch>> FindAsync(string query, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        var index = await IndexAsync(cancellationToken).ConfigureAwait(false);
+        var matches = new List<MusicLyricsMatch>();
+        foreach (var hit in LyricsSearch.Find(index, query, limit))
+        {
+            var path = StoredFileOf(hit.Id);
+            var lines = path is null ? null : await ReadLinesAsync(path, cancellationToken).ConfigureAwait(false);
+            matches.Add(new MusicLyricsMatch(hit.Id, lines is null ? null : LyricsSearch.LineOf(lines, query), hit.Exact));
+        }
+
+        return matches;
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        _gate.Dispose();
+        _indexGate.Dispose();
+    }
+
+    /// <summary>The lyrics of every song for the search; prepared the first time, and again in the background when old.</summary>
+    private async Task<IReadOnlyList<LyricsEntry>> IndexAsync(CancellationToken cancellationToken)
+    {
+        var index = Volatile.Read(ref _index);
+        if (index is not null)
+        {
+            if (DateTime.UtcNow - _indexAt > _indexKeptFor && Interlocked.Exchange(ref _indexing, 1) == 0)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await BuildIndexAsync(CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning(ex, "The lyrics could not be prepared again for the search");
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref _indexing, 0);
+                    }
+                }, CancellationToken.None);
+            }
+
+            return index;
+        }
+
+        await _indexGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return Volatile.Read(ref _index) ?? await BuildIndexAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _indexGate.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<LyricsEntry>> BuildIndexAsync(CancellationToken cancellationToken)
+    {
+        // One file per song: the lyrics chosen by hand over the ones found
+        var files = new Dictionary<Guid, string>();
+        if (Directory.Exists(StoreFolder))
+        {
+            foreach (var path in Directory.EnumerateFiles(StoreFolder, "*.*", SearchOption.AllDirectories))
+            {
+                var extension = Path.GetExtension(path);
+                if (extension is not (".lrc" or ".txt"))
+                {
+                    continue;
+                }
+
+                var name = Path.GetFileNameWithoutExtension(path);
+                var chosen = name.EndsWith(".chosen", StringComparison.Ordinal);
+                if (Guid.TryParseExact(chosen ? name[..^".chosen".Length] : name, "N", out var id) && (chosen || !files.ContainsKey(id)))
+                {
+                    files[id] = path;
+                }
+            }
+        }
+
+        var entries = new List<LyricsEntry>(files.Count);
+        foreach (var (id, path) in files)
+        {
+            var lines = await ReadLinesAsync(path, cancellationToken).ConfigureAwait(false);
+            if (lines is not null && LyricsSearch.Entry(id, lines) is { } entry)
+            {
+                entries.Add(entry);
+            }
+        }
+
+        _indexAt = DateTime.UtcNow;
+        Volatile.Write(ref _index, entries);
+        _logger.LogInformation("Lyrics prepared for the search: {Count} songs", entries.Count);
+        return entries;
+    }
+
+    /// <summary>The file with the lyrics of a song found online or chosen, if any.</summary>
+    private string? StoredFileOf(Guid id)
+        => new[] { StoredPath(id, true, ".lrc"), StoredPath(id, true, ".txt"), StoredPath(id, false, ".lrc"), StoredPath(id, false, ".txt") }
+            .FirstOrDefault(File.Exists);
+
+    /// <summary>The lines of a file of lyrics, without their times; null when it cannot be read.</summary>
+    private async Task<List<string>?> ReadLinesAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var content = await File.ReadAllLinesAsync(path, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+            return content.Select(l => TimeTagRegex().Replace(l, string.Empty).Trim()).Where(l => l.Length > 0).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug(ex, "Could not read the lyrics in {Path}", path);
+            return null;
+        }
+    }
 
     private static MusicLyrics Empty(bool instrumental) => new([], instrumental, false);
 

@@ -44,7 +44,24 @@ public interface IMusicLyricsService
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
     Task FillAsync(IProgress<double> progress, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Finds songs by a piece of their lyrics ("the song that says…"), among the lyrics found online.
+    /// </summary>
+    /// <param name="query">The words as they are remembered.</param>
+    /// <param name="limit">How many.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The songs, those where the words come together first.</returns>
+    Task<IReadOnlyList<MusicLyricsMatch>> FindAsync(string query, int limit, CancellationToken cancellationToken);
 }
+
+/// <summary>
+/// A song found by its lyrics.
+/// </summary>
+/// <param name="Id">The song.</param>
+/// <param name="Line">The line of the song with the words.</param>
+/// <param name="Exact">Whether the words come together as they were written.</param>
+public sealed record MusicLyricsMatch(Guid Id, string? Line, bool Exact);
 
 /// <summary>
 /// The lyrics of a song.
