@@ -80,6 +80,11 @@ public static class LyricsSearch
         var words = Normalize(query);
         foreach (var asking in _askings)
         {
+            if (words.Equals(asking, StringComparison.Ordinal))
+            {
+                return string.Empty;
+            }
+
             if (words.StartsWith(asking + " ", StringComparison.Ordinal))
             {
                 return words[(asking.Length + 1)..];
@@ -87,6 +92,18 @@ public static class LyricsSearch
         }
 
         return words;
+    }
+
+    /// <summary>
+    /// The beginning of a word as it is looked for among all the words of a song: a long word without its last letter,
+    /// as songs drop it ("menos" is sung "meno'", "nada" is "na'").
+    /// </summary>
+    /// <param name="word">The word, normalized.</param>
+    /// <returns>Its beginning.</returns>
+    public static string Stem(string word)
+    {
+        ArgumentNullException.ThrowIfNull(word);
+        return word.Length >= 4 ? word[..^1] : word;
     }
 
     /// <summary>
@@ -103,7 +120,8 @@ public static class LyricsSearch
 
     /// <summary>
     /// Finds the songs: first those where the words come together, then those that have all of them (each word as the
-    /// beginning of a word of the song, so a word still being typed counts).
+    /// beginning of a word of the song, so a word still being typed counts, and without the last letter of the long
+    /// ones, see <see cref="Stem"/>).
     /// </summary>
     /// <param name="entries">The lyrics of the songs.</param>
     /// <param name="query">The search as it was written.</param>
@@ -117,7 +135,7 @@ public static class LyricsSearch
             return [];
         }
 
-        var parts = words.Split(' ');
+        var parts = words.Split(' ').Select(Stem).ToArray();
         var exact = new List<LyricsHit>();
         var all = new List<LyricsHit>();
         foreach (var entry in entries)
@@ -151,7 +169,7 @@ public static class LyricsSearch
     public static string? LineOf(IEnumerable<string> lines, string query)
     {
         var words = Words(query);
-        var parts = words.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var parts = words.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(Stem).ToArray();
         string? best = null;
         var bestCount = 0;
         foreach (var line in lines)

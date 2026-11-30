@@ -54,11 +54,21 @@ public class LyricsSearchTests
         => Assert.Equal(_veneno, Assert.Single(LyricsSearch.Find(_songs, "meno aun que haras", 10)).Id);
 
     [Fact]
+    public void Find_AWordAsItIsSung()
+    {
+        var hit = Assert.Single(LyricsSearch.Find(_songs, "dime si me echas de menos", 10));
+
+        Assert.Equal(_veneno, hit.Id);
+        Assert.False(hit.Exact);
+    }
+
+    [Fact]
     public void Find_AWordStillBeingTyped()
         => Assert.Equal(_veneno, Assert.Single(LyricsSearch.Find(_songs, "echas de men", 10)).Id);
 
     [Theory]
     [InlineData("la canción que dice")]
+    [InlineData("La canción que dice ")]
     [InlineData("go")]
     [InlineData("  ¿? ")]
     public void Find_TooFewLettersFindsNothing(string query)
