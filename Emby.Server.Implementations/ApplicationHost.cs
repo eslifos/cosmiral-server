@@ -648,6 +648,7 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton<MediaBrowser.Controller.MusicHub.IMusicAudioAnalyzer, Emby.Server.Implementations.MusicHub.MusicAudioAnalyzer>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.MusicHub.IMusicHubService, Emby.Server.Implementations.MusicHub.MusicHubService>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.MusicHub.IMusicLyricsService, Emby.Server.Implementations.MusicHub.MusicLyricsService>();
+            serviceCollection.AddSingleton<MediaBrowser.Controller.MusicHub.ILiveRadioService, Emby.Server.Implementations.MusicHub.LiveRadioService>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.MusicHub.IMusicMetadataService, Emby.Server.Implementations.MusicHub.MusicMetadataService>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.Library.IGenreNormalizer, Emby.Server.Implementations.Library.Genres.GenreNormalizer>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.Imdb.IImdbRatingsService, Emby.Server.Implementations.Imdb.ImdbRatingsService>();
