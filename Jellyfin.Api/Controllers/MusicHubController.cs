@@ -4,6 +4,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
 using Jellyfin.Api.ModelBinders;
@@ -40,6 +41,7 @@ public class MusicHubController : BaseJellyfinApiController
     private readonly ILibraryManager _libraryManager;
     private readonly IDtoService _dtoService;
     private readonly IMediaEncoder _mediaEncoder;
+    private readonly IOnlineMusicVideos _onlineVideos;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MusicHubController"/> class.
@@ -49,8 +51,10 @@ public class MusicHubController : BaseJellyfinApiController
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="dtoService">The item writer.</param>
     /// <param name="mediaEncoder">The media encoder.</param>
-    public MusicHubController(IMusicHubService music, IUserManager userManager, ILibraryManager libraryManager, IDtoService dtoService, IMediaEncoder mediaEncoder)
+    /// <param name="onlineVideos">The official videos found online.</param>
+    public MusicHubController(IMusicHubService music, IUserManager userManager, ILibraryManager libraryManager, IDtoService dtoService, IMediaEncoder mediaEncoder, IOnlineMusicVideos onlineVideos)
     {
+        _onlineVideos = onlineVideos;
         _music = music;
         _userManager = userManager;
         _libraryManager = libraryManager;
@@ -376,9 +380,11 @@ public class MusicHubController : BaseJellyfinApiController
     }
 
     /// <summary>
-    /// Gets the analysis of a song and whether it has a video.
+    /// Gets the analysis of a song and whether it has a video: one stored next to it, or its official video found
+    /// online (downloaded by the server, so it plays in the app).
     /// </summary>
     /// <param name="itemId">The song.</param>
+    /// <param name="prepare">Whether the user wants its video: an official one found online is downloaded now.</param>
     /// <response code="200">Information returned.</response>
     /// <response code="404">The song does not exist for this user.</response>
     /// <returns>The information.</returns>
@@ -386,7 +392,7 @@ public class MusicHubController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public ActionResult<MusicSongInfo> GetSong([FromRoute] Guid itemId)
+    public ActionResult<MusicSongInfo> GetSong([FromRoute] Guid itemId, [FromQuery] bool prepare = false)
     {
         var user = CurrentUser();
         if (user is null)
@@ -395,13 +401,27 @@ public class MusicHubController : BaseJellyfinApiController
         }
 
         var song = Song(itemId, user);
-        return song is null ? NotFound() : new MusicSongInfo(_music.FindVideo(song) is not null, _music.GetAnalysis(itemId));
+        if (song is null)
+        {
+            return NotFound();
+        }
+
+        var analysis = _music.GetAnalysis(itemId);
+        if (_music.FindVideo(song) is not null)
+        {
+            return new MusicSongInfo(true, analysis, true, false, null);
+        }
+
+        var online = _onlineVideos.Get(song, prepare && user.HasPermission(PermissionKind.EnableMediaPlayback));
+        var found = online?.Title is not null;
+        return new MusicSongInfo(found, analysis, found && online!.Ready, online?.Searching ?? false, found ? online : null);
     }
 
     /// <summary>
-    /// Streams the video that goes with a song.
+    /// Streams the video that goes with a song: the one next to it, else its official video (downloaded first if needed).
     /// </summary>
     /// <param name="itemId">The song.</param>
+    /// <param name="cancellationToken">Stops waiting when the player goes.</param>
     /// <response code="200">Video returned.</response>
     /// <response code="403">The user cannot play media.</response>
     /// <response code="404">The song has no video.</response>
@@ -412,7 +432,7 @@ public class MusicHubController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult> GetVideo([FromRoute] Guid itemId)
+    public async Task<ActionResult> GetVideo([FromRoute] Guid itemId, CancellationToken cancellationToken = default)
     {
         var user = CurrentUser();
         if (user is null)
@@ -427,6 +447,11 @@ public class MusicHubController : BaseJellyfinApiController
 
         var song = Song(itemId, user);
         var path = song is null ? null : _music.FindVideo(song);
+        if (song is not null && path is null)
+        {
+            path = await _onlineVideos.GetFileAsync(song, cancellationToken).ConfigureAwait(false);
+        }
+
         if (path is null || !System.IO.File.Exists(path))
         {
             return NotFound();
@@ -531,4 +556,7 @@ public class MusicHubController : BaseJellyfinApiController
 /// </summary>
 /// <param name="HasVideo">Whether it has a video.</param>
 /// <param name="Analysis">Its analysis, if it was analyzed.</param>
-public sealed record MusicSongInfo(bool HasVideo, MusicAnalysis? Analysis);
+/// <param name="VideoReady">Whether its video plays at once (stored, or already downloaded).</param>
+/// <param name="VideoSearching">Whether its official video is still being looked for (asking again tells).</param>
+/// <param name="OnlineVideo">Its official video found online: title, director and year.</param>
+public sealed record MusicSongInfo(bool HasVideo, MusicAnalysis? Analysis, bool VideoReady, bool VideoSearching, OnlineMusicVideo? OnlineVideo);

@@ -657,6 +657,7 @@ namespace Emby.Server.Implementations
         serviceCollection.AddSingleton<MediaBrowser.Controller.Home.IAudiobookCatalog, Emby.Server.Implementations.Home.AudiobookCatalog>();
         serviceCollection.AddSingleton<MediaBrowser.Controller.Downloads.IDownloadMonitor, Emby.Server.Implementations.Downloads.DownloadMonitor>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.Discovery.ITrailerVideoService, Emby.Server.Implementations.Discovery.TrailerVideoService>();
+            serviceCollection.AddSingleton<MediaBrowser.Controller.MusicHub.IOnlineMusicVideos, Emby.Server.Implementations.MusicHub.OnlineMusicVideos>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.Discovery.ITmdbImageCache, Emby.Server.Implementations.Discovery.TmdbImageCache>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.EpisodeOrder.IEpisodeOrderService, Emby.Server.Implementations.EpisodeOrder.EpisodeOrderService>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.PlaybackStats.IPlaybackStatsService>(sp => sp.GetRequiredService<Emby.Server.Implementations.PlaybackStats.PlaybackStatsStore>());
