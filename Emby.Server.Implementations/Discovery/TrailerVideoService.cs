@@ -19,7 +19,8 @@ namespace Emby.Server.Implementations.Discovery;
 /// </summary>
 public sealed partial class TrailerVideoService : ITrailerVideoService, IDisposable
 {
-    private const long MaxCacheBytes = 4L * 1024 * 1024 * 1024;
+    /// <summary>15 GB: trailers and the official videos of songs share it; the oldest go first.</summary>
+    private const long MaxCacheBytes = 15L * 1024 * 1024 * 1024;
     private const string FileSuffix = ".v3.mp4";
     private const string FirstChoice = "bv*[height<=1080][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=1080][vcodec^=avc1]+ba/b[vcodec^=avc1][acodec!=none]/bv*[height<=1080]+ba/b[acodec!=none]";
     private const string WithAudioOnly = "b[vcodec^=avc1][acodec!=none]/b[acodec!=none][vcodec!=none][ext=mp4]/b[acodec!=none][vcodec!=none]";
