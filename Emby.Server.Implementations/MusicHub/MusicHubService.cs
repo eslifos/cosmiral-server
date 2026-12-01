@@ -587,6 +587,66 @@ public sealed class MusicHubService : IMusicHubService
     }
 
     /// <summary>The songs without those the user does not like.</summary>
+    /// <inheritdoc />
+    public IReadOnlyList<(BaseItem Item, double Fit)> GetMatches(User user, Guid itemId, int limit)
+    {
+        var songs = Liked(RadioSongs(), user);
+        var seed = songs.FirstOrDefault(s => s.Id == itemId);
+        if (seed?.Sound is null)
+        {
+            return [];
+        }
+
+        var perArtist = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var fits = new Dictionary<Guid, double>();
+        // Both ways: it is played before or after it
+        foreach (var (other, fit) in songs
+            .Where(s => s.Id != itemId && s.Sound is not null && !(s.Seconds < MusicRadio.MinSeconds))
+            .Select(s => (Song: s, Fit: (MusicRadio.Fit(seed, s) + MusicRadio.Fit(s, seed)) / 2))
+            .OrderByDescending(c => c.Fit))
+        {
+            var used = perArtist.GetValueOrDefault(other.Artist);
+            if (used >= 2)
+            {
+                continue;
+            }
+
+            perArtist[other.Artist] = used + 1;
+            fits[other.Id] = fit;
+            if (fits.Count >= limit * 4)
+            {
+                break;
+            }
+        }
+
+        // One copy of each song, and not another version of the one that plays (a remix, the radio edit)
+        var seedTitle = TitleKey(_libraryManager.GetItemById(itemId)?.Name);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        return Visible(user, fits.Keys, null, limit * 4)
+            .Where(i =>
+            {
+                var title = TitleKey(i.Name);
+                return !string.Equals(title, seedTitle, StringComparison.Ordinal) && seen.Add(title);
+            })
+            .Take(limit)
+            .Select(i => (i, fits[i.Id]))
+            .ToList();
+    }
+
+    /// <summary>The title of a song without what tells its versions apart: "(feat. …)", "[… Remix]", "- Radio Edit".</summary>
+    private static string TitleKey(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            return string.Empty;
+        }
+
+        var cut = name.IndexOfAny(['(', '[']);
+        var dash = name.IndexOf(" - ", StringComparison.Ordinal);
+        var end = new[] { cut, dash, name.Length }.Where(p => p > 0).Min();
+        return new string(name[..end].Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+    }
+
     private List<RadioSong> Liked(List<RadioSong> songs, User user)
     {
         var disliked = DislikedOf(user);

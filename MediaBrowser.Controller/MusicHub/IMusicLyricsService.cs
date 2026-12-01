@@ -24,9 +24,11 @@ public interface IMusicLyricsService
     /// Lists the other lyrics that could belong to a song.
     /// </summary>
     /// <param name="song">The song.</param>
+    /// <param name="title">Another title to look for, written by the person; null for the one of the song.</param>
+    /// <param name="artist">Another artist to look for, written by the person; null for the one of the song.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The options, the most likely first.</returns>
-    Task<IReadOnlyList<MusicLyricOption>> SearchAsync(Audio song, CancellationToken cancellationToken);
+    Task<IReadOnlyList<MusicLyricOption>> SearchAsync(Audio song, string? title, string? artist, CancellationToken cancellationToken);
 
     /// <summary>
     /// Keeps one of the options as the lyrics of a song.

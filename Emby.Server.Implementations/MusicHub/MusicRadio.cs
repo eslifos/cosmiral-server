@@ -68,6 +68,12 @@ public static class MusicRadio
 
     private const int Window = 40;
 
+    /// <summary>Below this, a song breaks the ambiance of the ones before (see <see cref="Flow"/>).</summary>
+    private const double SmoothFlow = 0.35;
+
+    /// <summary>How much the flow weighs when choosing among the best songs.</summary>
+    private const double FlowWeight = 1.0;
+
     // The songs closest to each step of an adventure among which the one that follows is chosen
     private const int AdventureNearest = 60;
 
@@ -115,6 +121,73 @@ public static class MusicRadio
         var era = a.Year.HasValue && b.Year.HasValue ? Math.Max(0, 1 - (Math.Abs(a.Year.Value - b.Year.Value) / 15.0)) : 0;
         var sound = a.Sound is not null && b.Sound is not null ? SoundSimilarity(a.Sound, b.Sound) : 0;
         return (genres * 3) + (sameArtist * 1.2) + (era * 0.6) + ((1 - Distance(a.Energy, a.Positivity, b.Energy, b.Positivity)) * 2) + sound;
+    }
+
+    /// <summary>
+    /// How well a song follows another without breaking the ambiance, from 0 to 1: the tempo (half or double also
+    /// mixes), the character of the sound (energy, how danceable, bright, acoustic, loud and compressed it is), the key
+    /// and the genres. An artist that plays several styles has songs that fit and songs that do not; this tells them apart.
+    /// </summary>
+    /// <param name="from">The song that plays.</param>
+    /// <param name="to">The song that would come next.</param>
+    /// <returns>1 when it continues the ambiance, 0 when it breaks it.</returns>
+    public static double Fit(RadioSong from, RadioSong to)
+    {
+        ArgumentNullException.ThrowIfNull(from);
+        ArgumentNullException.ThrowIfNull(to);
+
+        var union = Math.Max(from.Genres.Count, to.Genres.Count);
+        // Without genres on either, nothing is known: neither for nor against
+        var genres = union == 0 ? 0.5 : (double)Shared(from.Genres, to.Genres) / union;
+        if (from.Sound is not { } a || to.Sound is not { } b)
+        {
+            // Not analyzed: only the mood (energy and positivity) and the genres
+            var mood = Math.Max(0, 1 - (Distance(from.Energy, from.Positivity, to.Energy, to.Positivity) / 0.8));
+            return (mood * 0.6) + (genres * 0.4);
+        }
+
+        var tempo = 0.5;
+        if (a.Bpm is double bpmA && b.Bpm is double bpmB && bpmA > 0 && bpmB > 0)
+        {
+            var ratio = Math.Abs(Math.Log2(bpmA / bpmB));
+            tempo = Math.Max(0, 1 - (Math.Min(ratio, Math.Abs(ratio - 1)) / 0.2));
+        }
+
+        var character = 1 - ((Math.Abs(a.Energy - b.Energy) * 0.3)
+            + (Math.Abs(a.Danceability - b.Danceability) * 0.15)
+            + (Math.Abs(a.Brightness - b.Brightness) * 0.2)
+            + (Math.Abs(a.Acoustic - b.Acoustic) * 0.2)
+            + (Math.Min(1, Math.Abs(a.Loudness - b.Loudness) / 12) * 0.1)
+            + (Math.Min(1, Math.Abs(a.Dynamics - b.Dynamics) / 10) * 0.05));
+        // A big change of energy or of acoustic sound is felt even if the rest is alike
+        var jump = Math.Max(Math.Abs(a.Energy - b.Energy), Math.Abs(a.Acoustic - b.Acoustic));
+        var leap = jump > 0.4 ? (jump - 0.4) * 1.5 : 0;
+        var key = KeysMatch(a.Camelot, b.Camelot) ? 1 : 0;
+        var fit = (character * 0.5) + (tempo * 0.2) + (key * 0.1) + (genres * 0.2) - leap;
+        return Math.Clamp(fit, 0, 1);
+    }
+
+    /// <summary>
+    /// How well a song continues the ambiance of the last ones: the last weighs most, but the two before also count,
+    /// so the radio does not drift away step by step.
+    /// </summary>
+    /// <param name="taken">The songs so far, the last one last.</param>
+    /// <param name="song">The song that would come next.</param>
+    /// <returns>From 0 to 1; 1 when there is nothing before.</returns>
+    public static double Flow(IReadOnlyList<RadioSong> taken, RadioSong song)
+    {
+        ArgumentNullException.ThrowIfNull(taken);
+        double total = 0;
+        double weights = 0;
+        double weight = 0.5;
+        for (var i = taken.Count - 1; i >= 0 && i >= taken.Count - 3; i--)
+        {
+            total += Fit(taken[i], song) * weight;
+            weights += weight;
+            weight = weight == 0.5 ? 0.3 : 0.2;
+        }
+
+        return weights == 0 ? 1 : total / weights;
     }
 
     /// <summary>
@@ -360,7 +433,8 @@ public static class MusicRadio
 
     /// <summary>
     /// Takes the best songs keeping each artist away for <see cref="ArtistSpacing"/> songs and, among the best ones,
-    /// the one whose key follows the song before.
+    /// the one that keeps the ambiance (<see cref="Flow"/>) and whose key follows the song before. A song that breaks the
+    /// ambiance waits while there are others that keep it.
     /// </summary>
     internal static List<Guid> Pick(IEnumerable<(RadioSong Song, double Score)> ranked, List<RadioSong> recent, int limit)
     {
@@ -381,9 +455,14 @@ public static class MusicRadio
             }
 
             var previous = taken.LastOrDefault();
-            var choice = window
+            var open = window
                 .Where(c => !TooSoon(c.Song, taken))
-                .Select(c => (c.Song, Score: c.Score + (previous is not null && KeysFollow(previous, c.Song) ? 0.5 : 0)))
+                .Select(c => (c.Song, c.Score, Flow: Flow(taken, c.Song)))
+                .ToList();
+            // While some keep the ambiance, the ones that break it wait (they can come when the music gets there)
+            var smooth = open.Any(c => c.Flow >= SmoothFlow) ? open.Where(c => c.Flow >= SmoothFlow) : open;
+            var choice = smooth
+                .Select(c => (c.Song, Score: c.Score + (c.Flow * FlowWeight) + (previous is not null && KeysFollow(previous, c.Song) ? 0.5 : 0)))
                 .OrderByDescending(c => c.Score)
                 .Select(c => c.Song)
                 .FirstOrDefault();

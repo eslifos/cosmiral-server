@@ -47,6 +47,16 @@ public interface IMusicHubService
     IReadOnlyList<BaseItem> GetSimilar(User user, Guid itemId, int limit);
 
     /// <summary>
+    /// Gets the songs that follow one without breaking its ambiance (tempo, sound, key and genres), to mix or queue
+    /// after it; only songs that were analyzed.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="itemId">The song.</param>
+    /// <param name="limit">How many songs.</param>
+    /// <returns>The songs and how well each one follows it (0–1), the best first.</returns>
+    IReadOnlyList<(BaseItem Item, double Fit)> GetMatches(User user, Guid itemId, int limit);
+
+    /// <summary>
     /// Gets the next songs of an endless radio that the user can see.
     /// </summary>
     /// <param name="user">The user.</param>

@@ -67,17 +67,19 @@ public class MusicLyricsController : BaseJellyfinApiController
     /// Lists other lyrics that could belong to a song.
     /// </summary>
     /// <param name="itemId">The song.</param>
+    /// <param name="title">Another title to look for; empty for the one of the song.</param>
+    /// <param name="artist">Another artist to look for; empty for the one of the song.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <response code="200">Options returned.</response>
     /// <response code="404">The song does not exist for this user.</response>
     /// <response code="503">The lyrics service did not answer.</response>
     /// <returns>The options.</returns>
     [HttpGet("Options")]
-    [Authorize(Policy = Policies.LyricManagement)]
+    [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
-    public async Task<ActionResult<IReadOnlyList<MusicLyricOption>>> GetOptions([FromRoute] Guid itemId, CancellationToken cancellationToken)
+    public async Task<ActionResult<IReadOnlyList<MusicLyricOption>>> GetOptions([FromRoute] Guid itemId, [FromQuery] string? title, [FromQuery] string? artist, CancellationToken cancellationToken)
     {
         var song = Song(itemId);
         if (song is null)
@@ -87,7 +89,7 @@ public class MusicLyricsController : BaseJellyfinApiController
 
         try
         {
-            return Ok(await _lyrics.SearchAsync(song, cancellationToken).ConfigureAwait(false));
+            return Ok(await _lyrics.SearchAsync(song, title, artist, cancellationToken).ConfigureAwait(false));
         }
         catch (HttpRequestException)
         {
@@ -106,7 +108,7 @@ public class MusicLyricsController : BaseJellyfinApiController
     /// <response code="503">The lyrics service did not answer.</response>
     /// <returns>The lyrics.</returns>
     [HttpPost("Options/{optionId}")]
-    [Authorize(Policy = Policies.LyricManagement)]
+    [Authorize(Policy = Policies.RequiresElevation)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
@@ -134,7 +136,8 @@ public class MusicLyricsController : BaseJellyfinApiController
     private MusicSongLyrics Answer(MusicLyrics lyrics)
     {
         var user = _userManager.GetUserById(User.GetUserId());
-        return new MusicSongLyrics(lyrics.Lines, lyrics.Instrumental, lyrics.FromLrclib, user?.HasPermission(PermissionKind.EnableLyricManagement) == true);
+        // Only the administrators change the lyrics
+        return new MusicSongLyrics(lyrics.Lines, lyrics.Instrumental, lyrics.FromLrclib, user?.HasPermission(PermissionKind.IsAdministrator) == true);
     }
 }
 

@@ -20,6 +20,7 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MusicHub;
 using MediaBrowser.Controller.Providers;
 using MediaBrowser.Model.Entities;
+using MediaBrowser.Model.IO;
 using Microsoft.Extensions.Logging;
 
 namespace Emby.Server.Implementations.MusicHub;
@@ -45,6 +46,7 @@ public sealed partial class MusicMetadataService : IMusicMetadataService
 
     private readonly ILibraryManager _libraryManager;
     private readonly IProviderManager _providerManager;
+    private readonly IFileSystem _fileSystem;
     private readonly IApplicationPaths _paths;
     private readonly ILogger<MusicMetadataService> _logger;
     private readonly MusicCatalog _deezer;
@@ -63,16 +65,19 @@ public sealed partial class MusicMetadataService : IMusicMetadataService
     /// <param name="providerManager">The provider manager.</param>
     /// <param name="httpClientFactory">The HTTP client factory.</param>
     /// <param name="paths">The application paths.</param>
+    /// <param name="fileSystem">The file system.</param>
     /// <param name="logger">The logger.</param>
     public MusicMetadataService(
         ILibraryManager libraryManager,
         IProviderManager providerManager,
         IHttpClientFactory httpClientFactory,
         IApplicationPaths paths,
+        IFileSystem fileSystem,
         ILogger<MusicMetadataService> logger)
     {
         _libraryManager = libraryManager;
         _providerManager = providerManager;
+        _fileSystem = fileSystem;
         _paths = paths;
         _logger = logger;
 
@@ -151,8 +156,9 @@ public sealed partial class MusicMetadataService : IMusicMetadataService
             .Where(a => !IsSettled(tried, a.Id, null) && (!a.HasImage(ImageType.Primary, 0) || !a.ProductionYear.HasValue || WantsGenres(a)))
             .Select(a => a.Id)
             .ToList();
+        // An artist with the gray figure of a catalog is looked at again, even if it was settled
         var dataArtists = artists
-            .Where(a => !IsSettled(tried, a.Id, null) && !ArtistPhoto.HasPhoto(a))
+            .Where(a => (!IsSettled(tried, a.Id, null) || HasBlankPicture(a)) && !ArtistPhoto.HasPhoto(a))
             .Select(a => a.Id)
             .ToList();
         var textAlbums = albums
@@ -455,12 +461,31 @@ public sealed partial class MusicMetadataService : IMusicMetadataService
         return (changed, text.Complete);
     }
 
+    private static bool HasBlankPicture(BaseItem artist)
+        => artist.GetImageInfo(ImageType.Primary, 0) is { } image && ArtistPhoto.IsBlank(image.BlurHash);
+
+    /// <summary>
+    /// Takes the gray figure off an artist and asks for the collage of its covers in its place.
+    /// </summary>
+    private async Task DropBlankPictureAsync(MusicArtist artist)
+    {
+        await artist.DeleteImageAsync(ImageType.Primary, 0).ConfigureAwait(false);
+        _providerManager.QueueRefresh(artist.Id, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), RefreshPriority.Low);
+    }
+
     private async Task<(bool Changed, bool Settled)> FillArtistPhotoAsync(MusicArtist artist, IReadOnlyList<string> albumTitles, CancellationToken cancellationToken)
     {
         // The collage of its covers is not a photo: a photo replaces it
         if (ArtistPhoto.HasPhoto(artist))
         {
             return (false, true);
+        }
+
+        // The gray figure of a catalog, saved before: never shown, the collage goes in its place
+        var dropped = HasBlankPicture(artist);
+        if (dropped)
+        {
+            await DropBlankPictureAsync(artist).ConfigureAwait(false);
         }
 
         // An artist is only trusted through one of their albums: many artists share a name
@@ -475,6 +500,12 @@ public sealed partial class MusicMetadataService : IMusicMetadataService
                 {
                     await _providerManager.SaveImage(artist, picture, ImageType.Primary, null, cancellationToken).ConfigureAwait(false);
                     await artist.UpdateToRepositoryAsync(ItemUpdateType.ImageUpdate, cancellationToken).ConfigureAwait(false);
+                    // Deezer gives a gray figure (with an address like any photo) when it has none: it is not kept
+                    if (HasBlankPicture(artist))
+                    {
+                        await DropBlankPictureAsync(artist).ConfigureAwait(false);
+                    }
+
                     return (true, true);
                 }
             }
@@ -486,7 +517,7 @@ public sealed partial class MusicMetadataService : IMusicMetadataService
             }
         }
 
-        return (false, true);
+        return (dropped, true);
     }
 
     private async Task<List<DeezerRow>> SearchDeezerAsync(string artist, string title, CancellationToken cancellationToken)

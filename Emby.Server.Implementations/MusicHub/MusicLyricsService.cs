@@ -44,7 +44,10 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
     private static readonly TimeSpan _requestTimeout = TimeSpan.FromSeconds(12);
     private static readonly TimeSpan _playerTimeout = TimeSpan.FromSeconds(20);
     private static readonly TimeSpan _defaultBackOff = TimeSpan.FromMinutes(1);
-    private static readonly TimeSpan _retryMissingAfter = TimeSpan.FromDays(30);
+    // A miss can be a bad moment of LRCLIB (on 2026-11-22 many songs it has were missed): the task tries
+    // again after two weeks, and playing a song tries again after a day
+    private static readonly TimeSpan _retryMissingAfter = TimeSpan.FromDays(14);
+    private static readonly TimeSpan _retryPlayedAfter = TimeSpan.FromDays(1);
     private static readonly JsonSerializerOptions _lrclibJson = new() { PropertyNameCaseInsensitive = true };
 
     // The lyrics found go on arriving: the index of the search is prepared again after this, while the old one answers
@@ -105,7 +108,8 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
             return kept;
         }
 
-        if (Misses().TryGetValue(song.Id, out var miss) && IsSettled(miss))
+        // Playing it is when the person wants it: looked for again, unless it was looked for today
+        if (Misses().TryGetValue(song.Id, out var miss) && IsSettled(miss, _retryPlayedAfter))
         {
             return Empty(miss.Instrumental);
         }
@@ -130,11 +134,17 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
     }
 
     /// <inheritdoc />
-    public async Task<IReadOnlyList<MusicLyricOption>> SearchAsync(Audio song, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<MusicLyricOption>> SearchAsync(Audio song, string? title, string? artist, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(song);
 
-        var records = await SearchRecordsAsync(song, cancellationToken).ConfigureAwait(false);
+        // What the person wrote replaces the title or the artist of the song (a tag can be wrong or too long)
+        var records = string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(artist)
+            ? await SearchRecordsAsync(song, cancellationToken).ConfigureAwait(false)
+            : await SearchRecordsAsync(
+                string.IsNullOrWhiteSpace(title) ? CleanTitle(song.Name ?? string.Empty) : title.Trim(),
+                string.IsNullOrWhiteSpace(artist) ? MainArtist(song) : artist.Trim(),
+                cancellationToken).ConfigureAwait(false);
         var seconds = Seconds(song);
         return records
             .Where(r => !r.Instrumental && HasText(r))
@@ -354,7 +364,9 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
 
     private static MusicLyrics Empty(bool instrumental) => new([], instrumental, false);
 
-    private static bool IsSettled(Miss miss) => miss.Instrumental || DateTime.UtcNow - miss.At < _retryMissingAfter;
+    private static bool IsSettled(Miss miss) => IsSettled(miss, _retryMissingAfter);
+
+    private static bool IsSettled(Miss miss, TimeSpan retryAfter) => miss.Instrumental || DateTime.UtcNow - miss.At < retryAfter;
 
     private static bool HasText(LrclibRecord record)
         => !string.IsNullOrWhiteSpace(record.SyncedLyrics) || !string.IsNullOrWhiteSpace(record.PlainLyrics);
@@ -519,7 +531,17 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
             return [];
         }
 
-        var url = "search?track_name=" + Uri.EscapeDataString(CleanTitle(song.Name));
+        return await SearchRecordsAsync(CleanTitle(song.Name), artist, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IReadOnlyList<LrclibRecord>> SearchRecordsAsync(string title, string? artist, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return [];
+        }
+
+        var url = "search?track_name=" + Uri.EscapeDataString(title);
         if (!string.IsNullOrWhiteSpace(artist))
         {
             url += "&artist_name=" + Uri.EscapeDataString(artist);

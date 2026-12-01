@@ -17,7 +17,7 @@ public static class ArtistPhoto
     /// <param name="artist">The artist.</param>
     /// <returns>True when it has a photo.</returns>
     public static bool HasPhoto(BaseItem artist)
-        => artist.GetImageInfo(ImageType.Primary, 0) is { } image && !IsCollage(artist, image);
+        => artist.GetImageInfo(ImageType.Primary, 0) is { } image && !IsBlank(image.BlurHash) && !IsCollage(artist, image);
 
     /// <summary>
     /// Whether an image of an artist is the collage the server made.
@@ -40,4 +40,48 @@ public static class ArtistPhoto
             && !string.IsNullOrEmpty(metadataPath)
             && string.Equals(Path.GetExtension(image.Path), ".png", StringComparison.OrdinalIgnoreCase)
             && image.Path.StartsWith(metadataPath.TrimEnd('/', '\\'), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether an image is a blank picture: the figure in gray some catalogs (Deezer) give for an artist without a
+    /// photo. Its BlurHash says it: a light gray without color and almost nothing on it.
+    /// </summary>
+    /// <param name="blurHash">The BlurHash of the image.</param>
+    /// <returns>True for a blank picture.</returns>
+    public static bool IsBlank(string? blurHash)
+    {
+        if (blurHash is null || blurHash.Length < 6)
+        {
+            return false;
+        }
+
+        var maximum = (Base83(blurHash.AsSpan(1, 1)) + 1) / 166.0;
+        var average = Base83(blurHash.AsSpan(2, 4));
+        if (maximum < 0 || average < 0)
+        {
+            return false;
+        }
+
+        int red = (average >> 16) & 255, green = (average >> 8) & 255, blue = average & 255;
+        var lowest = Math.Min(red, Math.Min(green, blue));
+        var highest = Math.Max(red, Math.Max(green, blue));
+        return maximum <= 0.13 && lowest >= 190 && highest - lowest <= 12;
+    }
+
+    private static int Base83(ReadOnlySpan<char> text)
+    {
+        const string Digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
+        var value = 0;
+        foreach (var c in text)
+        {
+            var digit = Digits.IndexOf(c, StringComparison.Ordinal);
+            if (digit < 0)
+            {
+                return -1;
+            }
+
+            value = (value * 83) + digit;
+        }
+
+        return value;
+    }
 }

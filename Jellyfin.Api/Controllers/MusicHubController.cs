@@ -9,6 +9,7 @@ using Jellyfin.Api.Extensions;
 using Jellyfin.Api.ModelBinders;
 using Jellyfin.Api.Models.MusicHubDtos;
 using Jellyfin.Data;
+using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Database.Implementations.Entities;
 using MediaBrowser.Controller.Dto;
@@ -17,6 +18,7 @@ using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using MediaBrowser.Controller.MusicHub;
+using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Model.Dto;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -103,6 +105,37 @@ public class MusicHubController : BaseJellyfinApiController
         }
 
         return Song(itemId, user) is null ? NotFound() : Ok(Write(_music.GetSimilar(user, itemId, Math.Clamp(limit, 1, MaxTracks)), user));
+    }
+
+    /// <summary>
+    /// Gets the songs that go well with one: they follow it without breaking its ambiance (tempo, sound, key, genres).
+    /// </summary>
+    /// <param name="itemId">The song.</param>
+    /// <param name="limit">How many songs.</param>
+    /// <response code="200">Songs returned; none when the song was not analyzed yet.</response>
+    /// <response code="404">The song does not exist for this user.</response>
+    /// <returns>The songs, the best first.</returns>
+    [HttpGet("Songs/{itemId}/Matches")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public ActionResult<IReadOnlyList<MusicMatch>> GetMatches([FromRoute] Guid itemId, [FromQuery] int limit = 12)
+    {
+        var user = CurrentUser();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        if (Song(itemId, user) is null)
+        {
+            return NotFound();
+        }
+
+        var matches = _music.GetMatches(user, itemId, Math.Clamp(limit, 1, MaxTracks));
+        var items = Write(matches.Select(m => m.Item).ToList(), user);
+        IReadOnlyList<MusicMatch> result = items.Select((dto, i) => new MusicMatch(dto, (int)Math.Round(matches[i].Fit * 100))).ToList();
+        return Ok(result);
     }
 
     /// <summary>
@@ -450,6 +483,39 @@ public class MusicHubController : BaseJellyfinApiController
                 ffmpeg.Kill(true);
             }
         }
+    }
+
+    /// <summary>
+    /// Gets the playlists of songs of the user, and the ones of other people they can play (shared with them or
+    /// public): the second ones are recommendations of the music section, not lists of their own.
+    /// </summary>
+    /// <param name="limit">How many of each.</param>
+    /// <response code="200">Playlists returned.</response>
+    /// <returns>The playlists.</returns>
+    [HttpGet("Playlists")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public ActionResult<MusicPlaylists> GetPlaylists([FromQuery] int limit = 20)
+    {
+        var user = CurrentUser();
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        limit = Math.Clamp(limit, 1, MaxTracks);
+        var lists = _libraryManager.GetItemList(new InternalItemsQuery
+        {
+            IncludeItemTypes = [BaseItemKind.Playlist],
+            Recursive = true
+        }).OfType<Playlist>()
+            .Where(p => p.MediaType == MediaType.Audio && p.IsVisible(user))
+            .ToList();
+        var (mine, others) = MusicPlaylistsOf.Split(lists, user.Id, limit);
+        var recommended = Write(others, user)
+            .Zip(others, (dto, list) => new MusicSharedPlaylist(dto, _userManager.GetUserById(((Playlist)list).OwnerUserId)?.Username ?? string.Empty))
+            .ToList();
+        return Ok(new MusicPlaylists(Write(mine, user), recommended));
     }
 
     private User? CurrentUser() => _userManager.GetUserById(User.GetUserId());
