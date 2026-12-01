@@ -54,6 +54,12 @@ namespace MediaBrowser.Controller.Library
         bool IsScanRunning { get; }
 
         /// <summary>
+        /// Gets a value indicating whether a library scan is reading the folders of the libraries. It is false again
+        /// during its post-scan tasks (artists, people, genres…), which can take hours and do not touch the folders.
+        /// </summary>
+        bool IsScanReadingFolders { get; }
+
+        /// <summary>
         /// Resolves the path.
         /// </summary>
         /// <param name="fileInfo">The file information.</param>

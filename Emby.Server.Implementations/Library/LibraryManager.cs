@@ -275,6 +275,9 @@ namespace Emby.Server.Implementations.Library
 
         public bool IsScanRunning { get; private set; }
 
+        /// <inheritdoc />
+        public bool IsScanReadingFolders { get; private set; }
+
         /// <summary>
         /// Adds the parts.
         /// </summary>
@@ -1432,6 +1435,7 @@ namespace Emby.Server.Implementations.Library
         public async Task ValidateMediaLibraryInternal(IProgress<double> progress, CancellationToken cancellationToken)
         {
             IsScanRunning = true;
+            IsScanReadingFolders = true;
             ClearIgnoreRuleCache();
             LibraryMonitor.Stop();
 
@@ -1443,6 +1447,7 @@ namespace Emby.Server.Implementations.Library
             {
                 ClearIgnoreRuleCache();
                 LibraryMonitor.Start();
+                IsScanReadingFolders = false;
                 IsScanRunning = false;
             }
         }
@@ -1514,6 +1519,10 @@ namespace Emby.Server.Implementations.Library
             await RootFolder.ValidateChildren(innerProgress, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), recursive: true, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             progress.Report(96);
+
+            // The folders are read: what comes next (artists, people, genres…) does not touch them, and files that
+            // arrive meanwhile are for the new files check
+            IsScanReadingFolders = false;
 
             innerProgress = new Progress<double>(pct => progress.Report(96 + (pct * .04)));
 

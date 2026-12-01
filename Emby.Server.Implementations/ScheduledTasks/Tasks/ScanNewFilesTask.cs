@@ -86,10 +86,12 @@ public class ScanNewFilesTask : IScheduledTask
     /// <inheritdoc />
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
-        // A full scan already looks at everything; the next run picks up whatever it missed
-        if (_libraryManager.IsScanRunning)
+        // A full scan reading the folders already looks at everything; the next run picks up whatever it missed.
+        // Its post-scan tasks (artists, people…) can last hours: files uploaded meanwhile are checked as always,
+        // else a movie added after the scan passed its library waited for the next full scan
+        if (_libraryManager.IsScanReadingFolders)
         {
-            _logger.LogInformation("Library scan running, new files check skipped");
+            _logger.LogInformation("Library scan reading the folders, new files check skipped");
             progress.Report(100);
             return;
         }
