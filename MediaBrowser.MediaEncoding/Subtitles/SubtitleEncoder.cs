@@ -76,6 +76,14 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         /// <summary>A reading from where the video jumped to starts this much before it.</summary>
         private static readonly TimeSpan SeekWindowBack = TimeSpan.FromSeconds(30);
 
+        /// <summary>
+        /// An extraction nobody asks about for this long, with no request waiting for it, stops: whoever opened the video
+        /// left it. Reading the file goes on for as long as the video lasts, and many of them at once fill the disks.
+        /// </summary>
+        internal static readonly TimeSpan ExtractionIdleLimit = TimeSpan.FromMinutes(3);
+
+        private static readonly TimeSpan ExtractionIdleCheck = TimeSpan.FromSeconds(30);
+
         /// <summary>The readings from where the video jumped ahead, by file and subtitle stream.</summary>
         private readonly ConcurrentDictionary<string, SeekWindow> _seekWindows = new(StringComparer.OrdinalIgnoreCase);
 
@@ -85,6 +93,12 @@ namespace MediaBrowser.MediaEncoding.Subtitles
 
         /// <summary>When the last extraction of a file failed (shown to players, cleared by a retry or a success).</summary>
         private readonly ConcurrentDictionary<string, DateTime> _failedExtractions = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>When someone last asked for the subtitles of each file being extracted (a player polls while it plays).</summary>
+        private readonly ConcurrentDictionary<string, DateTime> _lastAsked = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>How many requests are waiting for each extraction to finish (a player that needs the whole file).</summary>
+        private readonly ConcurrentDictionary<string, int> _waiting = new(StringComparer.OrdinalIgnoreCase);
 
         public SubtitleEncoder(
             ILogger<SubtitleEncoder> logger,
@@ -218,6 +232,7 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                 return new PartialSubtitles(null, state);
             }
 
+            Touch(mediaSource);
             var windowKey = WindowKey(mediaSource, subtitleStream.Index);
             var subtitle = await ReadSrt(outputPath, complete, cancellationToken).ConfigureAwait(false);
             if (complete)
@@ -496,7 +511,17 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         {
             if (!subtitleStream.IsExternal || subtitleStream.Path.EndsWith(".mks", StringComparison.OrdinalIgnoreCase))
             {
-                await ExtractAllExtractableSubtitles(mediaSource, cancellationToken).ConfigureAwait(false);
+                var waitKey = ExtractionKey(mediaSource);
+                _waiting.AddOrUpdate(waitKey, 1, (_, n) => n + 1);
+                try
+                {
+                    await ExtractAllExtractableSubtitles(mediaSource, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _waiting.AddOrUpdate(waitKey, 0, (_, n) => Math.Max(0, n - 1));
+                    Touch(mediaSource);
+                }
 
                 var outputFileExtension = GetExtractableSubtitleFileExtension(subtitleStream);
                 var outputFormat = GetExtractableSubtitleFormat(subtitleStream);
@@ -802,7 +827,23 @@ namespace MediaBrowser.MediaEncoding.Subtitles
 
         /// <inheritdoc />
         public Task ExtractAllExtractableSubtitles(MediaSourceInfo mediaSource, CancellationToken cancellationToken)
-            => StartExtraction(mediaSource).WaitAsync(cancellationToken);
+        {
+            Touch(mediaSource);
+            return StartExtraction(mediaSource).WaitAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Whether nobody wants the subtitles of a file any more: no request waits for them and none asked lately.
+        /// </summary>
+        /// <param name="lastAsked">When they were last asked for.</param>
+        /// <param name="waiting">The requests waiting for the extraction.</param>
+        /// <param name="now">The time now.</param>
+        /// <returns>True when the extraction can stop.</returns>
+        internal static bool NobodyWants(DateTime lastAsked, int waiting, DateTime now)
+            => waiting <= 0 && now - lastAsked > ExtractionIdleLimit;
+
+        /// <summary>Someone asked for the subtitles of this file now.</summary>
+        private void Touch(MediaSourceInfo mediaSource) => _lastAsked[ExtractionKey(mediaSource)] = DateTime.UtcNow;
 
         /// <summary>The extraction of this file, the running one when there is one.</summary>
         private Task StartExtraction(MediaSourceInfo mediaSource)
@@ -824,9 +865,18 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         {
             // Registered before it goes on (the lock is held by the caller until then)
             await Task.Yield();
+            using var idle = new CancellationTokenSource();
+            using var watching = new CancellationTokenSource();
+            var watchdog = WatchInterest(key, idle, watching.Token);
             try
             {
-                if (await ExtractAllExtractableSubtitlesCore(mediaSource).ConfigureAwait(false))
+                var done = await ExtractAllExtractableSubtitlesCore(mediaSource, idle.Token).ConfigureAwait(false);
+                if (idle.IsCancellationRequested)
+                {
+                    // Stopped because nobody watches: not a failure, it starts again when someone asks
+                    _logger.LogInformation("Subtitle extraction stopped, nobody is watching: {File}", mediaSource.Path);
+                }
+                else if (done)
                 {
                     _failedExtractions.TryRemove(key, out _);
                 }
@@ -837,6 +887,10 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             }
             finally
             {
+                await watching.CancelAsync().ConfigureAwait(false);
+                await watchdog.ConfigureAwait(false);
+                _lastAsked.TryRemove(key, out _);
+
                 lock (_extractionsLock)
                 {
                     _runningExtractions.Remove(key);
@@ -847,6 +901,29 @@ namespace MediaBrowser.MediaEncoding.Subtitles
         }
 
         private static string ExtractionKey(MediaSourceInfo mediaSource) => mediaSource.Path ?? mediaSource.Id;
+
+        /// <summary>Every little while, stops the extraction (through <paramref name="idle"/>) once nobody wants it.</summary>
+        private async Task WatchInterest(string key, CancellationTokenSource idle, CancellationToken stop)
+        {
+            try
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    await Task.Delay(ExtractionIdleCheck, stop).ConfigureAwait(false);
+                    var lastAsked = _lastAsked.TryGetValue(key, out var asked) ? asked : DateTime.MinValue;
+                    var waiting = _waiting.TryGetValue(key, out var n) ? n : 0;
+                    if (NobodyWants(lastAsked, waiting, DateTime.UtcNow))
+                    {
+                        await idle.CancelAsync().ConfigureAwait(false);
+                        return;
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // The extraction ended by itself
+            }
+        }
 
         /// <summary>
         /// The file is read at a moderate pace, like a player streaming it (ahead of what is watched, without a burst
@@ -885,11 +962,15 @@ namespace MediaBrowser.MediaEncoding.Subtitles
             }
         }
 
-        /// <summary>Reads the subtitles out of the file; nobody's request can cancel it (ffmpeg has its own time limit).</summary>
+        /// <summary>
+        /// Reads the subtitles out of the file. No single request can cancel it (ffmpeg has its own time limit); it stops
+        /// when nobody wants it any more (<paramref name="cancellationToken"/>).
+        /// </summary>
+        /// <param name="mediaSource">The file.</param>
+        /// <param name="cancellationToken">Cancelled once nobody wants the subtitles.</param>
         /// <returns>Whether it worked.</returns>
-        private async Task<bool> ExtractAllExtractableSubtitlesCore(MediaSourceInfo mediaSource)
+        private async Task<bool> ExtractAllExtractableSubtitlesCore(MediaSourceInfo mediaSource, CancellationToken cancellationToken)
         {
-            var cancellationToken = CancellationToken.None;
             var locks = new List<IDisposable>();
             var extractableStreams = new List<MediaStream>();
 
@@ -932,6 +1013,11 @@ namespace MediaBrowser.MediaEncoding.Subtitles
                 }
 
                 return true;
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Nobody wants them any more (see RunExtraction)
+                return false;
             }
             catch (Exception ex)
             {
