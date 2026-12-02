@@ -105,6 +105,14 @@ namespace Jellyfin.Server.Implementations.Security
                 token = queryString["ApiKey"];
             }
 
+            // A web socket cannot carry headers: its device comes in the address, so the socket joins the session
+            // the app reports its capabilities on (an app that shares the token of another device, like the TV app,
+            // was otherwise reachable on no session). Only the device; the token still decides who it is.
+            if (string.IsNullOrEmpty(deviceId))
+            {
+                deviceId = queryString["deviceId"];
+            }
+
             if (_configurationManager.Configuration.EnableLegacyAuthorization && string.IsNullOrEmpty(token))
             {
                 token = queryString["api_key"];
