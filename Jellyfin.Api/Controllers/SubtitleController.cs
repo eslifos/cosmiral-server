@@ -476,7 +476,7 @@ public class SubtitleController : BaseJellyfinApiController
             return null;
         }
 
-        var path = await _subtitleEncoder.GetSubtitleFilePath(subtitleStream, mediaSource, CancellationToken.None).ConfigureAwait(false);
+        var path = await _subtitleEncoder.GetSubtitleFilePath(subtitleStream, mediaSource, HttpContext?.RequestAborted ?? CancellationToken.None).ConfigureAwait(false);
         if (string.IsNullOrEmpty(path))
         {
             return null;
@@ -525,7 +525,9 @@ public class SubtitleController : BaseJellyfinApiController
             startPositionTicks,
             endPositionTicks ?? 0,
             copyTimestamps,
-            CancellationToken.None);
+            // A player that closes the video stops waiting: the extraction of the file then stops too once nobody
+            // else wants it (SubtitleEncoder), instead of reading the whole film for nobody
+            HttpContext?.RequestAborted ?? CancellationToken.None);
     }
 
     /// <summary>
