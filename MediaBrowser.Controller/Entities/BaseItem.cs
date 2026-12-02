@@ -1367,7 +1367,8 @@ namespace MediaBrowser.Controller.Entities
                 }
             }
 
-            if (terms.Count == 0)
+            // An item with neither a file nor a name (a missing episode listed by its number) has no label.
+            if (terms.Count == 0 && !string.IsNullOrEmpty(item.Name))
             {
                 terms.Add(item.Name);
             }

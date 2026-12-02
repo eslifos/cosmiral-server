@@ -231,6 +231,15 @@ public class BaseItemTests
         Assert.Equal(altName, video.GetMediaSourceName(videoAlt));
     }
 
+    [Fact]
+    public void GetMediaSourceName_NoFileAndNoName_IsEmpty()
+    {
+        // A missing episode has no file, and may have no name either; listing it must not fail.
+        var episode = new Video();
+
+        Assert.Equal(string.Empty, episode.GetMediaSourceName(episode));
+    }
+
     [Theory]
     // Episode versions share a season folder; the common prefix (not the folder name) yields the label.
     // Both files carry a suffix (no bare base name), so the shared "- " must be stripped too.
