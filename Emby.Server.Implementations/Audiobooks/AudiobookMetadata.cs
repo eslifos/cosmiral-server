@@ -84,13 +84,14 @@ public static partial class AudiobookMetadata
     /// <typeparam name="T">Item type: a book in parts (album) or a book file.</typeparam>
     /// <param name="result">The result.</param>
     /// <param name="match">The book found.</param>
-    public static void Apply<T>(MetadataResult<T> result, AudiobookMatch match)
+    /// <param name="language">The language of the library: its genres in it (<see cref="AudiobookGenres"/>).</param>
+    public static void Apply<T>(MetadataResult<T> result, AudiobookMatch match, string? language)
         where T : BaseItem
     {
         var item = result.Item;
         item.Name = CleanTitle(match.Title);
         item.Overview = match.Overview;
-        item.Genres = match.Genres.ToArray();
+        item.Genres = AudiobookGenres.Normalize(match.Genres, MetadataLocale.From(language, null).Language).ToArray();
         item.Studios = string.IsNullOrEmpty(match.Publisher) ? [] : [match.Publisher];
         item.PremiereDate = match.ReleaseDate;
         item.ProductionYear = match.ReleaseDate?.Year;

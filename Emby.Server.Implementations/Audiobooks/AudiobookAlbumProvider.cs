@@ -54,7 +54,7 @@ public class AudiobookAlbumProvider : IRemoteMetadataProvider<MusicAlbum, AlbumI
         var match = await AudiobookMetadata.FindAsync(_catalog, info.ProviderIds, Query(info), MetadataLocale.From(info.MetadataLanguage, info.MetadataCountryCode), cancellationToken).ConfigureAwait(false);
         if (match is not null)
         {
-            AudiobookMetadata.Apply(result, match);
+            AudiobookMetadata.Apply(result, match, info.MetadataLanguage);
         }
 
         return result;

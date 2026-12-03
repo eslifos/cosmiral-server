@@ -1,6 +1,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Emby.Server.Implementations.Audiobooks;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using Microsoft.Extensions.Logging;
@@ -41,8 +42,10 @@ public class GenresPostScanTask : ILibraryPostScanTask
     /// <param name="progress">The progress.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>Task.</returns>
-    public Task Run(IProgress<double> progress, CancellationToken cancellationToken)
+    public async Task Run(IProgress<double> progress, CancellationToken cancellationToken)
     {
-        return new GenresValidator(_libraryManager, _logger, _itemRepo).Run(progress, cancellationToken);
+        // The genres of books, separated and in the language of their library, before the genres are made from them
+        await AudiobookGenres.NormalizeLibrariesAsync(_libraryManager, _logger, cancellationToken).ConfigureAwait(false);
+        await new GenresValidator(_libraryManager, _logger, _itemRepo).Run(progress, cancellationToken).ConfigureAwait(false);
     }
 }
