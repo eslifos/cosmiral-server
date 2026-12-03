@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Frozen;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Emby.Server.Implementations.Library;
@@ -56,15 +58,17 @@ public static class AudiobookGenres
     private static readonly FrozenSet<string> _kindsOfFiction = new[]
     {
         Mystery, Horror, SciFi, Fantasy, SciFiFantasy, Adventure, Kids, HistoricalFiction, ShortStories, War,
-        "Clásicos", "Romance", "Erótica", "Western", "Cuentos de hadas y mitos", "Humor", "Sagas", "Dramatizaciones"
+        "Clásicos", "Romance", "Erótica", "Western", "Cuentos de hadas y mitos", "Humor", "Sagas", "Dramatizaciones",
+        "Teatro", "Poesía", "Cómics"
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Said by every book of the library, or by none: not genres.</summary>
     private static readonly FrozenSet<string> _noise = new[]
     {
         "audiobook", "audiobooks", "audiolibro", "audiolibros", "audio book", "libro", "libros", "book", "books",
-        "other", "otros", "otro", "general", "genre fiction", "fiction", "nonfiction", "non-fiction", "no ficción", "unknown"
-    }.ToFrozenSet(StringComparer.Ordinal);
+        "other", "otros", "otro", "general", "genre fiction", "fiction", "nonfiction", "non-fiction", "no ficción", "unknown",
+        "general interest", "interés general", "ebook", "ebooks", "epub", "novela", "novelas", "narrativa"
+    }.Select(Key).ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Store categories (in lower case) and the Spanish genre they are.</summary>
     private static readonly FrozenDictionary<string, string> _spanish = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -116,6 +120,50 @@ public static class AudiobookGenres
         ["policíaca, negra y suspense"] = Mystery,
         ["misterio y suspense"] = Mystery,
         ["misterio"] = Mystery,
+        ["intriga"] = Mystery,
+        ["policíaco"] = Mystery,
+        ["policíaca"] = Mystery,
+        ["policial"] = Mystery,
+        ["novela policíaca"] = Mystery,
+        ["novela negra"] = Mystery,
+        ["negra"] = Mystery,
+        ["thrillers"] = Mystery,
+        ["mystery & detective"] = Mystery,
+        ["detective"] = Mystery,
+        ["detective and mystery stories"] = Mystery,
+        ["true crime"] = Mystery,
+
+        // Books to read: the tags of EPUB files and the categories of Google Books
+        ["teatro"] = "Teatro",
+        ["drama"] = "Teatro",
+        ["poesía"] = "Poesía",
+        ["poetry"] = "Poesía",
+        ["cuentos"] = ShortStories,
+        ["relatos"] = ShortStories,
+        ["comics & graphic novels"] = "Cómics",
+        ["cómic"] = "Cómics",
+        ["cómics"] = "Cómics",
+        ["novela gráfica"] = "Cómics",
+        ["manga"] = "Manga",
+        ["aventuras"] = Adventure,
+        ["infantil"] = Kids,
+        ["juvenil"] = Kids,
+        ["juvenile nonfiction"] = Kids,
+        ["young adult fiction"] = Kids,
+        ["biography & autobiography"] = Biography,
+        ["biografía"] = Biography,
+        ["memorias"] = Biography,
+        ["ensayo"] = Essay,
+        ["literary criticism"] = Essay,
+        ["autoayuda"] = SelfHelp,
+        ["self-help"] = SelfHelp,
+        ["body, mind & spirit"] = Spirituality,
+        ["religion"] = Spirituality,
+        ["religión"] = Spirituality,
+        ["novela romántica"] = "Romance",
+        ["ciencia"] = Science,
+        ["technology & engineering"] = Science,
+        ["computers"] = Science,
 
         // Horror
         ["horror"] = Horror,
@@ -248,7 +296,7 @@ public static class AudiobookGenres
         ["film & tv"] = Arts,
         ["music"] = Arts,
         ["movie, tv & video game tie-ins"] = Arts
-    }.ToFrozenDictionary(StringComparer.Ordinal);
+    }.GroupBy(pair => Key(pair.Key), StringComparer.Ordinal).ToFrozenDictionary(g => g.Key, g => g.First().Value, StringComparer.Ordinal);
 
     /// <summary>
     /// The genres of a book, separated, without the words that say nothing and, in Spanish, as one list of Spanish
@@ -269,6 +317,12 @@ public static class AudiobookGenres
             }
 
             var name = spanish && _spanish.TryGetValue(Key(part), out var translated) ? translated : part;
+
+            // A tag written in lower case ("teatro") is shown as a genre ("Teatro")
+            if (name.Length > 1 && name.Equals(name.ToLowerInvariant(), StringComparison.Ordinal))
+            {
+                name = char.ToUpperInvariant(name[0]) + name[1..];
+            }
             if (!result.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
                 result.Add(name);
@@ -372,5 +426,10 @@ public static class AudiobookGenres
         }
     }
 
-    private static string Key(string name) => string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+    /// <summary>The name to compare: lower case, without accents or extra spaces ("Policíaco" is "policiaco").</summary>
+    private static string Key(string name)
+    {
+        var text = string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant().Normalize(NormalizationForm.FormD);
+        return string.Concat(text.Where(c => CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)).Normalize(NormalizationForm.FormC);
+    }
 }

@@ -29,6 +29,14 @@ public class AudiobookGenresTests
     [InlineData(new[] { "Audiobook", "Terror" }, new[] { "Terror y paranormal" })]
     // A name that is not on the list stays as it is
     [InlineData(new[] { "Cocina mexicana" }, new[] { "Cocina mexicana" })]
+    // Books to read: the tags of EPUB files (with or without accents) and Google Books categories
+    [InlineData(new[] { "Intriga", "Policiaco" }, new[] { "Misterio y suspenso" })]
+    [InlineData(new[] { "Policíaco", "policiaco", "Policiaca" }, new[] { "Misterio y suspenso" })]
+    [InlineData(new[] { "General Interest" }, new string[0])]
+    [InlineData(new[] { "teatro" }, new[] { "Teatro" })]
+    [InlineData(new[] { "Fiction / Mystery & Detective / General" }, new[] { "Misterio y suspenso" })]
+    [InlineData(new[] { "Ciencia ficción", "Cuentos" }, new[] { "Ciencia ficción", "Cuentos y relatos" })]
+    [InlineData(new[] { "biografia" }, new[] { "Biografías y memorias" })]
     public void Normalize_Spanish(string[] genres, string[] expected)
     {
         Assert.Equal(expected, AudiobookGenres.Normalize(genres, "es"));

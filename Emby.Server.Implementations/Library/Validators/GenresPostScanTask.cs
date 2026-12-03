@@ -46,6 +46,7 @@ public class GenresPostScanTask : ILibraryPostScanTask
     {
         // The genres of books, separated and in the language of their library, before the genres are made from them
         await AudiobookGenres.NormalizeLibrariesAsync(_libraryManager, _logger, cancellationToken).ConfigureAwait(false);
+        await BookAuthors.NormalizeLibrariesAsync(_libraryManager, _logger, cancellationToken).ConfigureAwait(false);
         await new GenresValidator(_libraryManager, _logger, _itemRepo).Run(progress, cancellationToken).ConfigureAwait(false);
     }
 }
