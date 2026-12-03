@@ -8,6 +8,7 @@ using Jellyfin.Api.Helpers;
 using Jellyfin.Api.ModelBinders;
 using Jellyfin.Data.Enums;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Common.Extensions;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Dto;
@@ -358,19 +359,13 @@ public class SessionController : BaseJellyfinApiController
         [FromQuery] bool supportsMediaControl = false,
         [FromQuery] bool supportsPersistentIdentifier = true)
     {
-        var currentSessionId = await RequestHelpers.GetSessionId(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(id))
-        {
-            id = currentSessionId;
-        }
-
-        _sessionManager.ReportCapabilities(currentSessionId, id, new ClientCapabilities
+        await ReportCapabilities(id, new ClientCapabilities
         {
             PlayableMediaTypes = playableMediaTypes,
             SupportedCommands = supportedCommands,
             SupportsMediaControl = supportsMediaControl,
             SupportsPersistentIdentifier = supportsPersistentIdentifier
-        });
+        }).ConfigureAwait(false);
         return NoContent();
     }
 
@@ -388,6 +383,19 @@ public class SessionController : BaseJellyfinApiController
         [FromQuery] string? id,
         [FromBody, Required] ClientCapabilitiesDto capabilities)
     {
+        await ReportCapabilities(id, capabilities.ToClientCapabilities()).ConfigureAwait(false);
+
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Gives the capabilities to a session: the one named, or the one of this request.
+    /// </summary>
+    /// <param name="id">The session id, if any.</param>
+    /// <param name="capabilities">The capabilities.</param>
+    /// <returns>A <see cref="Task"/>.</returns>
+    private async Task ReportCapabilities(string? id, ClientCapabilities capabilities)
+    {
         var currentSessionId = await RequestHelpers.GetSessionId(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
 
         // After a server restart the app still sends the id of its old session, which no longer exists:
@@ -397,9 +405,17 @@ public class SessionController : BaseJellyfinApiController
             id = currentSessionId;
         }
 
-        _sessionManager.ReportCapabilities(currentSessionId, id, capabilities.ToClientCapabilities());
-
-        return NoContent();
+        try
+        {
+            _sessionManager.ReportCapabilities(currentSessionId, id, capabilities);
+        }
+        catch (ResourceNotFoundException) when (string.Equals(id, currentSessionId, StringComparison.Ordinal))
+        {
+            // A page that reloads: the socket of the page before closes and ends this session while the new page
+            // reports what it can do. The request opens the session again.
+            currentSessionId = await RequestHelpers.GetSessionId(_sessionManager, _userManager, HttpContext).ConfigureAwait(false);
+            _sessionManager.ReportCapabilities(currentSessionId, currentSessionId, capabilities);
+        }
     }
 
     /// <summary>
