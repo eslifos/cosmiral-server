@@ -77,7 +77,7 @@ namespace Jellyfin.Server.Migrations.Routines
 
                 using var userDbConnection = new SqliteConnection($"Filename={Path.Combine(dataPath, "users.db")}");
                 userDbConnection.Open();
-                _logger.LogWarning("Migrating the activity database may take a while, do not stop Jellyfin.");
+                _logger.LogWarning("Migrating the activity database may take a while, do not stop Cosmiral.");
                 using var dbContext = _provider.CreateDbContext();
 
                 // Make sure that the database is empty in case of failed migration due to power outages, etc.

@@ -107,7 +107,7 @@ internal class JellyfinMigrationService
             await using (dbContext.ConfigureAwait(false))
             {
                 var databaseCreator = dbContext.Database.GetService<IDatabaseCreator>() as IRelationalDatabaseCreator
-                    ?? throw new InvalidOperationException("Jellyfin does only support relational databases.");
+                    ?? throw new InvalidOperationException("Cosmiral does only support relational databases.");
                 if (!await databaseCreator.ExistsAsync().ConfigureAwait(false))
                 {
                     await databaseCreator.CreateAsync().ConfigureAwait(false);
@@ -202,7 +202,7 @@ internal class JellyfinMigrationService
         await using (dbContext.ConfigureAwait(false))
         {
             var databaseCreator = dbContext.Database.GetService<IDatabaseCreator>() as IRelationalDatabaseCreator
-                ?? throw new InvalidOperationException("Jellyfin does only support relational databases.");
+                ?? throw new InvalidOperationException("Cosmiral does only support relational databases.");
 
             // Check existence first: opening a connection to a missing SQLite database creates an empty file.
             if (!await databaseCreator.ExistsAsync().ConfigureAwait(false))
@@ -230,7 +230,7 @@ internal class JellyfinMigrationService
 
         var message = string.Format(
             CultureInfo.InvariantCulture,
-            "This server has been set up before (IsStartupWizardCompleted is true in {0}), but {1}. Jellyfin will not start an existing server with an empty database. "
+            "This server has been set up before (IsStartupWizardCompleted is true in {0}), but {1}. Cosmiral will not start an existing server with an empty database. "
             + "To continue, either restore the previous database; or start over and keep this server's settings by setting IsStartupWizardCompleted to false in {0} "
             + "(users, watch history and everything else stored in the database will not come back); or set up a new server with empty configuration and data directories.",
             appPaths.SystemConfigurationFilePath,
@@ -477,7 +477,7 @@ internal class JellyfinMigrationService
         {
             logger.LogInformation("A migration will attempt to modify the jellyfin.db, will attempt to backup the file now.");
             _backupKey = (_backupKey.LibraryDb, await _jellyfinDatabaseProvider.MigrationBackupFast(CancellationToken.None).ConfigureAwait(false), _backupKey.FullBackup);
-            logger.LogInformation("Jellyfin database has been backed up as {BackupPath}", _backupKey.JellyfinDb);
+            logger.LogInformation("Cosmiral database has been backed up as {BackupPath}", _backupKey.JellyfinDb);
         }
 
         if (_backupService is not null && (backupInstruction.Metadata || backupInstruction.Subtitles || backupInstruction.Trickplay))

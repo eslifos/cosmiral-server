@@ -44,7 +44,7 @@ namespace MediaBrowser.Providers.Plugins.StudioImages
         public override string Name => "Studio Images";
 
         /// <inheritdoc/>
-        public override string Description => "Get artwork for studios from any Jellyfin-compatible repository.";
+        public override string Description => "Get artwork for studios from any compatible artwork repository.";
 
         // TODO remove when plugin removed from server.
 

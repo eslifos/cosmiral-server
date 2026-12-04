@@ -73,7 +73,9 @@ public sealed class AutoDiscoveryHost : BackgroundService
                 {
                     var result = await udpClient.ReceiveAsync(cancellationToken).ConfigureAwait(false);
                     var text = Encoding.UTF8.GetString(result.Buffer);
-                    if (text.Contains("who is JellyfinServer?", StringComparison.OrdinalIgnoreCase))
+                    // Apps made for Jellyfin ask for it by that name
+                    if (text.Contains("who is JellyfinServer?", StringComparison.OrdinalIgnoreCase)
+                        || text.Contains("who is CosmiralServer?", StringComparison.OrdinalIgnoreCase))
                     {
                         await RespondToV2Message(result.RemoteEndPoint, udpClient, cancellationToken).ConfigureAwait(false);
                     }

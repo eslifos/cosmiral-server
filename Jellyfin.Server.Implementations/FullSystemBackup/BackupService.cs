@@ -103,7 +103,7 @@ public class BackupService : IBackupService
 
             if (zipArchiveEntry is null)
             {
-                throw new NotSupportedException($"The loaded archive '{archivePath}' does not appear to be a Jellyfin backup as its missing the '{ManifestEntryName}'.");
+                throw new NotSupportedException($"The loaded archive '{archivePath}' does not appear to be a Cosmiral backup as its missing the '{ManifestEntryName}'.");
             }
 
             BackupManifest? manifest;
@@ -115,12 +115,12 @@ public class BackupService : IBackupService
 
             if (manifest!.ServerVersion > _applicationHost.ApplicationVersion) // newer versions of Jellyfin should be able to load older versions as we have migrations.
             {
-                throw new NotSupportedException($"The loaded archive '{archivePath}' is made for a newer version of Jellyfin ({manifest.ServerVersion}) and cannot be loaded in this version.");
+                throw new NotSupportedException($"The loaded archive '{archivePath}' is made for a newer version of Cosmiral ({manifest.ServerVersion}) and cannot be loaded in this version.");
             }
 
             if (!TestBackupVersionCompatibility(manifest.BackupEngineVersion))
             {
-                throw new NotSupportedException($"The loaded archive '{archivePath}' is made for a newer version of Jellyfin ({manifest.ServerVersion}) and cannot be loaded in this version.");
+                throw new NotSupportedException($"The loaded archive '{archivePath}' is made for a newer version of Cosmiral ({manifest.ServerVersion}) and cannot be loaded in this version.");
             }
 
             void CopyDirectory(string source, string target, string[]? exclude = null)
@@ -168,7 +168,7 @@ public class BackupService : IBackupService
                     var historyEntry = zipArchive.GetEntry(NormalizePathSeparator(Path.Combine("Database", $"{nameof(HistoryRow)}.json")));
                     if (historyEntry is null)
                     {
-                        _logger.LogInformation("No backup of the history table in archive. This is required for Jellyfin operation");
+                        _logger.LogInformation("No backup of the history table in archive. This is required for Cosmiral operation");
                         throw new InvalidOperationException("Cannot restore backup that has no History data.");
                     }
 
@@ -251,7 +251,7 @@ public class BackupService : IBackupService
                 }
             }
 
-            _logger.LogInformation("Restored Jellyfin system from {Date}", manifest.DateCreated);
+            _logger.LogInformation("Restored Cosmiral system from {Date}", manifest.DateCreated);
         }
     }
 
@@ -304,7 +304,7 @@ public class BackupService : IBackupService
             throw new InvalidOperationException($"The backup directory '{backupStorageSpace.Path}' does not have at least '{StorageHelper.HumanizeStorageSize(FiveGigabyte)}' free space. Cannot create backup.");
         }
 
-        var backupPath = Path.Combine(backupFolder, $"jellyfin-backup-{manifest.DateCreated.ToLocalTime():yyyyMMddHHmmss}.zip");
+        var backupPath = Path.Combine(backupFolder, $"cosmiral-backup-{manifest.DateCreated.ToLocalTime():yyyyMMddHHmmss}.zip");
 
         try
         {

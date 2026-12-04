@@ -43,7 +43,7 @@ internal class ReseedFolderFlag : IAsyncMigrationRoutine
             return;
         }
 
-        _logger.LogInformation("Migrating the IsFolder flag from library.db.old may take a while, do not stop Jellyfin.");
+        _logger.LogInformation("Migrating the IsFolder flag from library.db.old may take a while, do not stop Cosmiral.");
 
         var dataPath = _paths.DataPath;
         var libraryDbPath = Path.Combine(dataPath, DbFilename);

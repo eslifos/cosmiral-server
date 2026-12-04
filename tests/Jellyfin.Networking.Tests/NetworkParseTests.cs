@@ -645,7 +645,7 @@ namespace Jellyfin.Networking.Tests
                 l => l.Log(
                     LogLevel.Warning,
                     It.IsAny<EventId>(),
-                    It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains("Jellyfin will append this base URL when generating Live TV client URLs", StringComparison.Ordinal)),
+                    It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains("Cosmiral will append this base URL when generating Live TV client URLs", StringComparison.Ordinal)),
                     It.IsAny<Exception?>(),
                     It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
                 times);

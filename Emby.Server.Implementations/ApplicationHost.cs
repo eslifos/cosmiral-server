@@ -169,7 +169,8 @@ namespace Emby.Server.Implementations
 
             ApplicationVersion = typeof(ApplicationHost).Assembly.GetName().Version;
             ApplicationVersionString = ApplicationVersion.ToString(3);
-            ApplicationUserAgent = Name.Replace(' ', '-') + "/" + ApplicationVersionString;
+            // The product name stays "Jellyfin Server" for the apps that look for it; requests to other services carry Cosmiral
+            ApplicationUserAgent = "Cosmiral-Server/" + ApplicationVersionString;
 
             _xmlSerializer = new MyXmlSerializer();
             ConfigurationManager = new ServerConfigurationManager(ApplicationPaths, LoggerFactory, _xmlSerializer);

@@ -117,7 +117,7 @@ public static class ServiceCollectionExtensions
             var providers = GetSupportedDbProviders();
             if (!providers.TryGetValue(efCoreConfiguration.DatabaseType.ToUpperInvariant(), out providerFactory!))
             {
-                throw new InvalidOperationException($"Jellyfin cannot find the database provider of type '{efCoreConfiguration.DatabaseType}'. Supported types are {string.Join(", ", providers.Keys)}");
+                throw new InvalidOperationException($"Cosmiral cannot find the database provider of type '{efCoreConfiguration.DatabaseType}'. Supported types are {string.Join(", ", providers.Keys)}");
             }
         }
 

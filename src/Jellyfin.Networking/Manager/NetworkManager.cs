@@ -622,7 +622,7 @@ public class NetworkManager : INetworkManager, IDisposable
 
             var publishedServerHost = uri.GetComponents(UriComponents.HostAndPort, UriFormat.Unescaped);
             _logger.LogWarning(
-                "The published server URL for host '{PublishedServerHost}' does not end with the configured base URL '{BaseUrl}'. Jellyfin will append this base URL when generating Live TV client URLs. If your reverse proxy translates public paths, this may cause Live TV playback to fail. Update the Published Server URIs setting on the Networking page of the admin dashboard, the JELLYFIN_PublishedServerUrl environment variable / --published-server-url option, or the reverse proxy path mapping accordingly.",
+                "The published server URL for host '{PublishedServerHost}' does not end with the configured base URL '{BaseUrl}'. Cosmiral will append this base URL when generating Live TV client URLs. If your reverse proxy translates public paths, this may cause Live TV playback to fail. Update the Published Server URIs setting on the Networking page of the admin dashboard, the JELLYFIN_PublishedServerUrl environment variable / --published-server-url option, or the reverse proxy path mapping accordingly.",
                 publishedServerHost,
                 baseUrl);
         }
@@ -884,12 +884,12 @@ public class NetworkManager : INetworkManager, IDisposable
         {
             if (IsIPv4Enabled && !IsIPv6Enabled && source.AddressFamily == AddressFamily.InterNetworkV6)
             {
-                _logger.LogWarning("IPv6 is disabled in Jellyfin, but enabled in the OS. This may affect how the interface is selected.");
+                _logger.LogWarning("IPv6 is disabled in Cosmiral, but enabled in the OS. This may affect how the interface is selected.");
             }
 
             if (!IsIPv4Enabled && IsIPv6Enabled && source.AddressFamily == AddressFamily.InterNetwork)
             {
-                _logger.LogWarning("IPv4 is disabled in Jellyfin, but enabled in the OS. This may affect how the interface is selected.");
+                _logger.LogWarning("IPv4 is disabled in Cosmiral, but enabled in the OS. This may affect how the interface is selected.");
             }
 
             bool isExternal = !IsInLocalNetwork(source);
