@@ -157,6 +157,7 @@ namespace Jellyfin.Server
             services.AddHostedService<RecordingNotifier>();
             services.AddHostedService<DeviceAccessHost>();
             services.AddHostedService<Emby.Server.Implementations.PlaybackStats.PlaybackStatsRecorder>();
+            services.AddHostedService<Emby.Server.Implementations.CosmiralNotifications.NewContentNotifier>();
             services.AddHostedService<Emby.Server.Implementations.MusicHub.LyricsSearchWarmer>();
         }
 

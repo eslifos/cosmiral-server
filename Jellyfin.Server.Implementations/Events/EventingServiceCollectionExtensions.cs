@@ -37,6 +37,7 @@ namespace Jellyfin.Server.Implementations.Events
             // Security consumers
             collection.AddScoped<IEventConsumer<AuthenticationRequestEventArgs>, AuthenticationFailedLogger>();
             collection.AddScoped<IEventConsumer<AuthenticationResultEventArgs>, AuthenticationSucceededLogger>();
+            collection.AddScoped<IEventConsumer<AuthenticationResultEventArgs>, NewLoginNotifier>();
 
             // Session consumers
             collection.AddScoped<IEventConsumer<PlaybackStartEventArgs>, PlaybackStartLogger>();
