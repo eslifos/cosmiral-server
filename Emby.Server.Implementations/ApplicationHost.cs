@@ -258,7 +258,7 @@ namespace Emby.Server.Implementations
         /// Gets the email address for use within a comment section of a user agent field.
         /// Presently used to provide contact information to MusicBrainz service.
         /// </summary>
-        public string ApplicationUserAgentAddress => "team@jellyfin.org";
+        public string ApplicationUserAgentAddress => "soportecosmiral@cosmiral.com";
 
         /// <summary>
         /// Gets the current application name.
