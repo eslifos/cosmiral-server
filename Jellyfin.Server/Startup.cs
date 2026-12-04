@@ -26,7 +26,6 @@ using MediaBrowser.XbmcMetadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Localization;
-using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -203,11 +202,7 @@ namespace Jellyfin.Server
 
                 if (appConfig.HostWebClient())
                 {
-                    var extensionProvider = new FileExtensionContentTypeProvider();
-
-                    // subtitles octopus requires .data, .mem files.
-                    extensionProvider.Mappings.Add(".data", MediaTypeNames.Application.Octet);
-                    extensionProvider.Mappings.Add(".mem", MediaTypeNames.Application.Octet);
+                    var extensionProvider = WebClientContentTypes.CreateProvider();
                     mainApp.UseDefaultFiles(new DefaultFilesOptions
                     {
                         FileProvider = new PhysicalFileProvider(_serverConfigurationManager.ApplicationPaths.WebPath),
