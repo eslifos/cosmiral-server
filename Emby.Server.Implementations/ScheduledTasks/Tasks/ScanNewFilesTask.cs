@@ -38,6 +38,9 @@ public class ScanNewFilesTask : IScheduledTask
     /// <summary>The first version kept only folder dates, which miss files added on cloud storage.</summary>
     private const string OldSnapshotFileName = "new-files-scan.json";
 
+    /// <summary>The quick scan and this task share the folder snapshot.</summary>
+    private static readonly SemaphoreSlim _snapshotLock = new(1, 1);
+
     private readonly ILibraryManager _libraryManager;
     private readonly IFileSystem _fileSystem;
     private readonly IApplicationPaths _appPaths;
@@ -96,6 +99,32 @@ public class ScanNewFilesTask : IScheduledTask
             return;
         }
 
+        await CheckAllLocationsAsync(progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Compares every folder of the libraries with the last run and queues a refresh of what changed (new,
+    /// changed or removed files). Used by this task every few minutes and by the quick library scan.
+    /// </summary>
+    /// <param name="progress">The progress.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>How many items were queued for refresh.</returns>
+    public async Task<int> CheckAllLocationsAsync(IProgress<double> progress, CancellationToken cancellationToken)
+    {
+        // The quick scan and this task share the folder snapshot: one at a time
+        await _snapshotLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await CheckAllLocationsCoreAsync(progress, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _snapshotLock.Release();
+        }
+    }
+
+    private async Task<int> CheckAllLocationsCoreAsync(IProgress<double> progress, CancellationToken cancellationToken)
+    {
         var snapshotPath = Path.Combine(_appPaths.DataPath, SnapshotFileName);
         var snapshot = LoadSnapshot(snapshotPath);
         RemoveOldSnapshot();
@@ -139,6 +168,8 @@ public class ScanNewFilesTask : IScheduledTask
         {
             _logger.LogInformation("New files check: {Count} items queued for refresh", queued);
         }
+
+        return queued;
     }
 
     private async Task<int> CheckLocationAsync(string location, Dictionary<string, Dictionary<string, long>> snapshot, CancellationToken cancellationToken)

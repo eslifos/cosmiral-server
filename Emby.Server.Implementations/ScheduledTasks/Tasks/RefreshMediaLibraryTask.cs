@@ -46,10 +46,14 @@ public class RefreshMediaLibraryTask : IScheduledTask
     /// <inheritdoc />
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
     {
+        // The full scan opens every file: once a week, for files replaced under the same name. New, changed and
+        // removed files are found by the new files check and the quick scan, and old metadata is refreshed each
+        // night by RefreshStaleMetadataTask
         yield return new TaskTriggerInfo
         {
-            Type = TaskTriggerInfoType.IntervalTrigger,
-            IntervalTicks = TimeSpan.FromHours(12).Ticks
+            Type = TaskTriggerInfoType.WeeklyTrigger,
+            DayOfWeek = DayOfWeek.Sunday,
+            TimeOfDayTicks = TimeSpan.FromHours(4).Ticks
         };
     }
 

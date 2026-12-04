@@ -25,6 +25,8 @@ namespace MediaBrowser.Controller.Providers
             ForceSave = copy.ForceSave;
             ReplaceAllMetadata = copy.ReplaceAllMetadata;
             EnableRemoteContentProbe = copy.EnableRemoteContentProbe;
+            IgnoreRefreshInterval = copy.IgnoreRefreshInterval;
+            RefreshAsDue = copy.RefreshAsDue;
 
             IsAutomated = copy.IsAutomated;
             ImageRefreshMode = copy.ImageRefreshMode;
@@ -63,6 +65,18 @@ namespace MediaBrowser.Controller.Providers
         public bool ForceSave { get; set; }
 
         public bool EnableRemoteContentProbe { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the library's automatic refresh interval is left out: the library scan
+        /// only looks for changes, and the items past the interval are refreshed a few each night by their own task.
+        /// </summary>
+        public bool IgnoreRefreshInterval { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether the item is refreshed as if its refresh interval had passed (every
+        /// provider asked, without replacing what it has), so the refreshes of a library are spread over the interval.
+        /// </summary>
+        public bool RefreshAsDue { get; set; }
 
         public bool RefreshItem(BaseItem item)
         {

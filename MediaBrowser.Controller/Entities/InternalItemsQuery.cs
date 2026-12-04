@@ -159,6 +159,7 @@ namespace MediaBrowser.Controller.Entities
             || MaxEndDate.HasValue
             || MinDateCreated.HasValue
             || MinDateLastSaved.HasValue
+            || MaxDateLastRefreshed.HasValue
             || MinDateLastSavedForUser.HasValue
             || AdjacentTo.HasValue
             || !string.IsNullOrEmpty(NameStartsWith)
@@ -421,6 +422,11 @@ namespace MediaBrowser.Controller.Entities
         public DateTime? MinDateLastSaved { get; set; }
 
         public DateTime? MinDateLastSavedForUser { get; set; }
+
+        /// <summary>
+        /// Gets or sets the date the items were last refreshed before (items never refreshed included).
+        /// </summary>
+        public DateTime? MaxDateLastRefreshed { get; set; }
 
         public DtoOptions DtoOptions { get; set; }
 

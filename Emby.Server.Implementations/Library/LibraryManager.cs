@@ -98,6 +98,7 @@ namespace Emby.Server.Implementations.Library
         /// </summary>
         private readonly Lock _rootFolderSyncLock = new();
         private readonly Lock _userRootFolderSyncLock = new();
+        private static readonly SemaphoreSlim _postScanLock = new(1, 1);
 
         private readonly TimeSpan _viewRefreshInterval = TimeSpan.FromHours(24);
 
@@ -1515,8 +1516,10 @@ namespace Emby.Server.Implementations.Library
 
             var innerProgress = new Progress<double>(pct => progress.Report(pct * 0.96));
 
-            // Validate the entire media library
-            await RootFolder.ValidateChildren(innerProgress, new MetadataRefreshOptions(new DirectoryService(_fileSystem)), recursive: true, cancellationToken: cancellationToken).ConfigureAwait(false);
+            // Validate the entire media library. It looks for changes only: what is past the library's refresh interval
+            // is refreshed a few each night (RefreshStaleMetadataTask), instead of all at once in one scan
+            var scanOptions = new MetadataRefreshOptions(new DirectoryService(_fileSystem)) { IgnoreRefreshInterval = true };
+            await RootFolder.ValidateChildren(innerProgress, scanOptions, recursive: true, cancellationToken: cancellationToken).ConfigureAwait(false);
 
             progress.Report(96);
 
@@ -1558,12 +1561,36 @@ namespace Emby.Server.Implementations.Library
         };
 
         /// <summary>
+        /// Runs the post scan tasks (artists, genres, collections, statistics…) without reading the folders: for the
+        /// quick scan, which only refreshes the folders that changed.
+        /// </summary>
+        /// <param name="progress">The progress.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>Task.</returns>
+        public Task RunPostScanTasksAsync(IProgress<double> progress, CancellationToken cancellationToken)
+            => RunPostScanTasks(progress, cancellationToken);
+
+        /// <summary>
         /// Runs the post scan tasks.
         /// </summary>
         /// <param name="progress">The progress.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>Task.</returns>
         private async Task RunPostScanTasks(IProgress<double> progress, CancellationToken cancellationToken)
+        {
+            // The quick scan and the full scan may end close together: their post-scan tasks run one after the other
+            await _postScanLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await RunPostScanTasksCore(progress, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _postScanLock.Release();
+            }
+        }
+
+        private async Task RunPostScanTasksCore(IProgress<double> progress, CancellationToken cancellationToken)
         {
             var tasks = PostScanTasks.ToList();
 

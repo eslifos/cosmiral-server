@@ -397,6 +397,11 @@ public sealed partial class BaseItemRepository
             baseQuery = baseQuery.Where(e => e.DateLastSaved != null && e.DateLastSaved >= filter.MinDateLastSaved.Value);
         }
 
+        if (filter.MaxDateLastRefreshed.HasValue)
+        {
+            baseQuery = baseQuery.Where(e => e.DateLastRefreshed == null || e.DateLastRefreshed < filter.MaxDateLastRefreshed.Value);
+        }
+
         if (filter.MinDateLastSavedForUser.HasValue)
         {
             baseQuery = baseQuery.Where(e => e.DateLastSaved != null && e.DateLastSaved >= filter.MinDateLastSavedForUser.Value);

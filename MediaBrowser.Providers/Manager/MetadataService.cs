@@ -99,7 +99,11 @@ namespace MediaBrowser.Providers.Manager
             var hasRefreshedMetadata = true;
             var hasRefreshedImages = true;
 
-            var requiresRefresh = libraryOptions.AutomaticRefreshIntervalDays > 0 && (DateTime.UtcNow - item.DateLastRefreshed).TotalDays >= libraryOptions.AutomaticRefreshIntervalDays;
+            // The scan leaves the interval to the nightly task that spreads those refreshes (IgnoreRefreshInterval)
+            var requiresRefresh = refreshOptions.RefreshAsDue
+                || (!refreshOptions.IgnoreRefreshInterval
+                    && libraryOptions.AutomaticRefreshIntervalDays > 0
+                    && (DateTime.UtcNow - item.DateLastRefreshed).TotalDays >= libraryOptions.AutomaticRefreshIntervalDays);
 
             if (!requiresRefresh && refreshOptions.MetadataRefreshMode != MetadataRefreshMode.None)
             {
