@@ -134,6 +134,9 @@ public class StartupController : BaseJellyfinApiController
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<ActionResult> UpdateStartupUser([FromBody] StartupUserDto startupUserDto)
     {
+        // A wizard that goes straight to saving the user (without asking for it first) still finds one: on a
+        // new server the first user is only created by this call
+        await _userManager.InitializeAsync().ConfigureAwait(false);
         var user = _userManager.GetFirstUser();
         if (user is null)
         {
