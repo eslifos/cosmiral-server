@@ -397,15 +397,30 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
         return clean.Length > 0 ? clean : title;
     }
 
-    private static string Comparable(string? text)
+    internal static string Comparable(string? text)
     {
         if (string.IsNullOrEmpty(text))
         {
             return string.Empty;
         }
 
+        // LRCLIB sometimes returns broken surrogate pairs, which Normalize rejects
+        var valid = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (char.IsHighSurrogate(ch) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                valid.Append(ch).Append(text[++i]);
+            }
+            else if (!char.IsSurrogate(ch))
+            {
+                valid.Append(ch);
+            }
+        }
+
         var builder = new StringBuilder(text.Length);
-        foreach (var c in text.Normalize(NormalizationForm.FormD))
+        foreach (var c in valid.ToString().Normalize(NormalizationForm.FormD))
         {
             if (char.IsLetterOrDigit(c))
             {
