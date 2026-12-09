@@ -404,7 +404,7 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
             return string.Empty;
         }
 
-        // LRCLIB sometimes returns broken surrogate pairs, which Normalize rejects
+        // LRCLIB sometimes returns broken surrogate pairs or noncharacters (U+FFFE), which Normalize rejects
         var valid = new StringBuilder(text.Length);
         for (var i = 0; i < text.Length; i++)
         {
@@ -413,14 +413,25 @@ public sealed partial class MusicLyricsService : IMusicLyricsService, IDisposabl
             {
                 valid.Append(ch).Append(text[++i]);
             }
-            else if (!char.IsSurrogate(ch))
+            else if (!char.IsSurrogate(ch) && ch != '￾' && ch != '￿' && (ch < '﷐' || ch > '﷯'))
             {
                 valid.Append(ch);
             }
         }
 
+        string normalized;
+        try
+        {
+            normalized = valid.ToString().Normalize(NormalizationForm.FormD);
+        }
+        catch (ArgumentException)
+        {
+            // Anything else Normalize still refuses: compare without removing accents rather than failing the task
+            normalized = valid.ToString();
+        }
+
         var builder = new StringBuilder(text.Length);
-        foreach (var c in valid.ToString().Normalize(NormalizationForm.FormD))
+        foreach (var c in normalized)
         {
             if (char.IsLetterOrDigit(c))
             {

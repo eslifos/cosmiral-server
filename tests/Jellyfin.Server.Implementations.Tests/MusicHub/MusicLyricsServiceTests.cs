@@ -11,6 +11,8 @@ public class MusicLyricsServiceTests
     [InlineData("\uDC00Solo", "solo")]
     [InlineData("Fin\uD83D", "fin")]
     [InlineData("Emoji 🎵 ok", "emojiok")]
+    [InlineData("Raro￾ Título", "rarotitulo")]
+    [InlineData("￿Otro﷐", "otro")]
     [InlineData(null, "")]
     [InlineData("", "")]
     public void Comparable_IgnoresAccentsSymbolsAndBrokenSurrogates(string? input, string expected)
