@@ -646,6 +646,7 @@ namespace Emby.Server.Implementations
             serviceCollection.AddSingleton<IVobSubRepairService, Emby.Server.Implementations.MediaEncoding.VobSubRepairService>();
             serviceCollection.AddSingleton<Emby.Server.Implementations.PlaybackStats.PlaybackStatsStore>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.CosmiralNotifications.ICosmiralNotificationService, Emby.Server.Implementations.CosmiralNotifications.CosmiralNotificationService>();
+            serviceCollection.AddSingleton<MediaBrowser.Controller.CosmiralUpdates.ICosmiralUpdateService, Emby.Server.Implementations.CosmiralUpdates.CosmiralUpdateService>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.MetaUniverses.IMetaUniverseService, Emby.Server.Implementations.MetaUniverses.MetaUniverseService>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.MusicHub.IMusicAudioAnalyzer, Emby.Server.Implementations.MusicHub.MusicAudioAnalyzer>();
             serviceCollection.AddSingleton<MediaBrowser.Controller.MusicHub.IMusicHubService, Emby.Server.Implementations.MusicHub.MusicHubService>();

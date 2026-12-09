@@ -18,5 +18,10 @@ public enum CosmiralNotificationType
     /// <summary>
     /// A user signed in from a device they had not used before (for administrators).
     /// </summary>
-    NewDevice = 2
+    NewDevice = 2,
+
+    /// <summary>
+    /// A new version of Cosmiral was published (for administrators).
+    /// </summary>
+    NewVersion = 3
 }

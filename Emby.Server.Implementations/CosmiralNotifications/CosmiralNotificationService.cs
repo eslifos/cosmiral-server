@@ -125,6 +125,20 @@ public sealed class CosmiralNotificationService : ICosmiralNotificationService
     }
 
     /// <inheritdoc />
+    public void AddNewVersion(string version)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(version);
+        lock (_lock)
+        {
+            using var connection = Open();
+            // The version goes in the Client column: the table keeps its shape
+            Insert(connection, CosmiralNotificationType.NewVersion, adminOnly: true, null, null, null, version, null);
+        }
+
+        _logger.LogInformation("Notified administrators: Cosmiral {Version} was published", version);
+    }
+
+    /// <inheritdoc />
     public CosmiralNotificationFeed GetFeed(User user, int limit)
     {
         ArgumentNullException.ThrowIfNull(user);
@@ -156,7 +170,8 @@ public sealed class CosmiralNotificationService : ICosmiralNotificationService
                 UserId = row.UserId,
                 UserName = row.UserName,
                 DeviceName = row.DeviceName,
-                Client = row.Client
+                Client = row.Type == CosmiralNotificationType.NewVersion ? null : row.Client,
+                Version = row.Type == CosmiralNotificationType.NewVersion ? row.Client : null
             };
 
             if (row.Type == CosmiralNotificationType.NewContent)

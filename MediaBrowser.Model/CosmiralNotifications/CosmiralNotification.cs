@@ -49,6 +49,11 @@ public class CosmiralNotification
     public string? Client { get; set; }
 
     /// <summary>
+    /// Gets or sets the new version (new version notifications).
+    /// </summary>
+    public string? Version { get; set; }
+
+    /// <summary>
     /// Gets or sets the new titles (new content notifications), only those the user can see.
     /// </summary>
     public IReadOnlyList<CosmiralNotificationItem> Items { get; set; } = Array.Empty<CosmiralNotificationItem>();

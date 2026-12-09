@@ -29,6 +29,12 @@ public interface ICosmiralNotificationService
     void AddNewContent(IReadOnlyList<BaseItem> items);
 
     /// <summary>
+    /// Tells the administrators that a new version of Cosmiral was published.
+    /// </summary>
+    /// <param name="version">The new version.</param>
+    void AddNewVersion(string version);
+
+    /// <summary>
     /// Gets the notifications of a user: only the titles they can see, and sign-ins only for administrators.
     /// </summary>
     /// <param name="user">The user.</param>
