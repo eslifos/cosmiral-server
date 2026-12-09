@@ -315,11 +315,11 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
                 .Take(10 - top10.Count));
         }
 
-        var top10Settings = GetTop10Settings();
-        if (top10Settings.MoviesManual)
+        var manualMovies = ManualTop10(GetTop10Settings(), false, library.Id);
+        if (manualMovies is not null)
         {
             var inLibrary = movies.Select(m => m.Id).ToHashSet();
-            top10 = top10Settings.Movies.Where(inLibrary.Contains).Take(10).ToList();
+            top10 = manualMovies.Where(inLibrary.Contains).Take(10).ToList();
         }
 
         var trending = day.Concat(week)
@@ -371,7 +371,7 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
         var rows = new LibraryDiscovery
         {
             Top10 = top10,
-            Top10Manual = top10Settings.MoviesManual,
+            Top10Manual = manualMovies is not null,
             Trending = trending,
             TopRated = topRated,
             HiddenGems = gems,
@@ -427,8 +427,20 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
         {
             MoviesManual = settings.MoviesManual,
             SeriesManual = settings.SeriesManual,
-            Movies = (settings.Movies ?? []).Where(id => !id.Equals(Guid.Empty)).Distinct().Take(10).ToArray(),
-            Series = (settings.Series ?? []).Where(id => !id.Equals(Guid.Empty)).Distinct().Take(10).ToArray()
+            Movies = Clean(settings.Movies),
+            Series = Clean(settings.Series),
+            Libraries = (settings.Libraries ?? [])
+                .Where(l => !l.LibraryId.Equals(Guid.Empty) && (l.MoviesManual is not null || l.SeriesManual is not null))
+                .DistinctBy(l => l.LibraryId)
+                .Select(l => new Top10LibrarySettings
+                {
+                    LibraryId = l.LibraryId,
+                    MoviesManual = l.MoviesManual,
+                    SeriesManual = l.SeriesManual,
+                    Movies = l.MoviesManual == true ? Clean(l.Movies) : [],
+                    Series = l.SeriesManual == true ? Clean(l.Series) : []
+                })
+                .ToArray()
         };
 
         lock (_top10SettingsLock)
@@ -444,6 +456,25 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
 
     private string Top10SettingsPath => Path.Combine(_config.ApplicationPaths.DataPath, "top10.json");
 
+    /// <summary>At most 10 titles, without repeats.</summary>
+    private static Guid[] Clean(Guid[]? ids) => (ids ?? []).Where(id => !id.Equals(Guid.Empty)).Distinct().Take(10).ToArray();
+
+    /// <summary>
+    /// The titles picked by hand for a top 10: the library's own choice when it has one, otherwise the general
+    /// one; <c>null</c> when that top 10 is automatic.
+    /// </summary>
+    private static Guid[]? ManualTop10(Top10Settings settings, bool series, Guid? libraryId)
+    {
+        if (libraryId is Guid id
+            && (settings.Libraries ?? []).FirstOrDefault(l => l.LibraryId.Equals(id)) is { } own
+            && (series ? own.SeriesManual : own.MoviesManual) is bool ownManual)
+        {
+            return ownManual ? (series ? own.Series : own.Movies) ?? [] : null;
+        }
+
+        return (series ? settings.SeriesManual : settings.MoviesManual) ? (series ? settings.Series : settings.Movies) ?? [] : null;
+    }
+
     /// <inheritdoc />
     public async Task<IReadOnlyList<Guid>> GetTop10Async(User user, bool series, bool automatic, Guid? parentId, CancellationToken cancellationToken)
     {
@@ -457,8 +488,8 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
             }
         }
 
-        var settings = GetTop10Settings();
-        if (!automatic && (series ? settings.SeriesManual : settings.MoviesManual))
+        var manual = automatic ? null : ManualTop10(GetTop10Settings(), series, library?.Id);
+        if (manual is not null)
         {
             // Picked by hand: as chosen, skipping what this user cannot see (or what is in another library)
             HashSet<Guid>? inLibrary = library is null ? null : library.GetItemList(new InternalItemsQuery(user)
@@ -468,7 +499,7 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
                 IsVirtualItem = false
             }).Select(i => i.Id).ToHashSet();
 
-            return (series ? settings.Series : settings.Movies)
+            return manual
                 .Where(id => inLibrary is null || inLibrary.Contains(id))
                 .Select(id => _libraryManager.GetItemById(id))
                 .Where(i => i is not null && i.IsVisibleStandalone(user))
@@ -496,11 +527,11 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
             }
         }
 
-        var settings = GetTop10Settings();
-        if (series ? settings.SeriesManual : settings.MoviesManual)
+        var manual = ManualTop10(GetTop10Settings(), series, library?.Id);
+        if (manual is not null)
         {
             // Picked by hand: as chosen (only the ones of this library)
-            return (series ? settings.Series : settings.Movies)
+            return manual
                 .Select(i => _libraryManager.GetItemById(i))
                 .Where(i => i is not null && (library is null || _libraryManager.GetCollectionFolders(i).Any(f => f.Id.Equals(library.Id))))
                 .Select(i => i!.Id)

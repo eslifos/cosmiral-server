@@ -19,6 +19,9 @@ public class HomeShelf
 
     /// <summary>Gets or sets the titles.</summary>
     public List<HomeCard> Items { get; set; } = [];
+
+    /// <summary>Gets or sets the name the row is about, when its title needs one ("because you watched …").</summary>
+    public string? Title { get; set; }
 }
 
 /// <summary>

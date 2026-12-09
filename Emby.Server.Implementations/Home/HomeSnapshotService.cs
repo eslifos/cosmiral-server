@@ -63,6 +63,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
     private readonly IUserDataManager _userDataManager;
     private readonly IUserViewManager _userViewManager;
     private readonly ITVSeriesManager _tvSeriesManager;
+    private readonly ISimilarItemsManager _similarItems;
     private readonly IApplicationPaths _paths;
     private readonly ILogger<HomeSnapshotService> _logger;
     private readonly SemaphoreSlim _buildLock = new(1, 1);
@@ -83,6 +84,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
     /// <param name="userDataManager">The user data manager.</param>
     /// <param name="userViewManager">The user view manager.</param>
     /// <param name="tvSeriesManager">The TV series manager.</param>
+    /// <param name="similarItems">The similar items manager (recommendations of each library).</param>
     /// <param name="paths">The application paths.</param>
     /// <param name="logger">The logger.</param>
     public HomeSnapshotService(
@@ -93,6 +95,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
         IUserDataManager userDataManager,
         IUserViewManager userViewManager,
         ITVSeriesManager tvSeriesManager,
+        ISimilarItemsManager similarItems,
         IApplicationPaths paths,
         ILogger<HomeSnapshotService> logger)
     {
@@ -103,6 +106,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
         _userDataManager = userDataManager;
         _userViewManager = userViewManager;
         _tvSeriesManager = tvSeriesManager;
+        _similarItems = similarItems;
         _paths = paths;
         _logger = logger;
 
@@ -240,6 +244,22 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
     }
 
     /// <inheritdoc />
+    public void RequestBuild()
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await BuildAsync(new Progress<double>(), CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Home page could not be prepared");
+            }
+        });
+    }
+
+    /// <inheritdoc />
     public HomePageDto GetPage(User user)
     {
         var snapshot = Current();
@@ -359,6 +379,98 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
         }
 
         return personal;
+    }
+
+    /// <inheritdoc />
+    public async Task<List<HomeShelf>> GetLibraryRecommendationsAsync(User user, Guid libraryId, int count, CancellationToken cancellationToken)
+    {
+        var rows = new List<HomeShelf>();
+        if (_userViewManager.GetUserViews(new UserViewQuery { User = user }).OfType<Folder>().FirstOrDefault(v => v.Id.Equals(libraryId)) is not { } library)
+        {
+            return rows;
+        }
+
+        // Movies, series or both (anime, kids); the rest have their own rows (artists, albums, books)
+        BaseItemKind[] kinds = (library as ICollectionFolder)?.CollectionType switch
+        {
+            CollectionType.movies => [BaseItemKind.Movie],
+            CollectionType.tvshows => [BaseItemKind.Series],
+            null => [BaseItemKind.Movie, BaseItemKind.Series],
+            _ => []
+        };
+        if (kinds.Length == 0)
+        {
+            return rows;
+        }
+
+        // What was watched last in this library (the series of the episodes), then what was liked
+        var watched = Safe(() => _libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = kinds.Select(k => k == BaseItemKind.Series ? BaseItemKind.Episode : k).ToArray(),
+            AncestorIds = [library.Id],
+            Recursive = true,
+            IsPlayed = true,
+            OrderBy = [(ItemSortBy.DatePlayed, SortOrder.Descending)],
+            Limit = 60,
+            DtoOptions = new DtoOptions(false)
+        }).ToList())
+            .Select(i => i is Episode episode ? episode.Series : i)
+            .OfType<BaseItem>()
+            .DistinctBy(i => i.Id)
+            .Select(i => (Item: i, Key: "because"));
+        var liked = Safe(() => _libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = kinds,
+            AncestorIds = [library.Id],
+            Recursive = true,
+            IsFavoriteOrLiked = true,
+            OrderBy = [(ItemSortBy.Random, SortOrder.Ascending)],
+            Limit = 10,
+            DtoOptions = new DtoOptions(false)
+        }).ToList())
+            .Select(i => (Item: i, Key: "becauseliked"));
+
+        var baselines = watched.Concat(liked).DistinctBy(b => b.Item.Id).Take(count * 3).ToList();
+        var shown = baselines.Select(b => b.Item.Id).ToHashSet();
+        var options = _libraryManager.GetLibraryOptions(library);
+        foreach (var (baseline, key) in baselines)
+        {
+            if (rows.Count >= count)
+            {
+                break;
+            }
+
+            IReadOnlyList<BaseItem> similar;
+            try
+            {
+                similar = await _similarItems.GetSimilarItemsAsync(baseline, [], user, new DtoOptions(false), 40, options, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Titles like {Name} not available", baseline.Name);
+                continue;
+            }
+
+            // Only this library, not watched yet, and not already in a row above (one query for the whole row)
+            var candidates = similar.Where(i => !shown.Contains(i.Id) && i.HasImage(ImageType.Primary, 0)).ToList();
+            var allowed = candidates.Count == 0 ? [] : Safe(() => library.GetItemList(new InternalItemsQuery(user)
+            {
+                ItemIds = candidates.Select(i => i.Id).ToArray(),
+                Recursive = true,
+                IsPlayed = false,
+                DtoOptions = new DtoOptions(false)
+            }).Select(i => i.Id).ToHashSet());
+            var cards = candidates.Where(i => allowed.Contains(i.Id)).Take(RowSize).ToList();
+            if (cards.Count < 4)
+            {
+                continue;
+            }
+
+            shown.UnionWith(cards.Select(i => i.Id));
+            rows.Add(new HomeShelf { Key = key, Shape = "poster", Title = baseline.Name, Items = cards.Select(i => Card(i, withDetails: false)).ToList() });
+        }
+
+        return rows;
     }
 
     /// <summary>The prepared page; the first time (or with a file of an older version) a new one is prepared in the background.</summary>

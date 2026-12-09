@@ -10,6 +10,7 @@ using MediaBrowser.Common.Api;
 using MediaBrowser.Controller.Discovery;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Home;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Discovery;
@@ -27,6 +28,7 @@ namespace Jellyfin.Api.Controllers;
 public class DiscoveryController : BaseJellyfinApiController
 {
     private readonly IDiscoveryService _discovery;
+    private readonly IHomeSnapshotService _home;
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
     private readonly ITrailerVideoService _trailers;
@@ -36,12 +38,14 @@ public class DiscoveryController : BaseJellyfinApiController
     /// Initializes a new instance of the <see cref="DiscoveryController"/> class.
     /// </summary>
     /// <param name="discovery">The discovery service.</param>
+    /// <param name="home">The home page service (prepared again when the top 10 changes).</param>
     /// <param name="userManager">The user manager.</param>
     /// <param name="libraryManager">The library manager.</param>
     /// <param name="trailers">The trailer video service.</param>
     /// <param name="images">The cache of TMDb images.</param>
-    public DiscoveryController(IDiscoveryService discovery, IUserManager userManager, ILibraryManager libraryManager, ITrailerVideoService trailers, ITmdbImageCache images)
+    public DiscoveryController(IDiscoveryService discovery, IHomeSnapshotService home, IUserManager userManager, ILibraryManager libraryManager, ITrailerVideoService trailers, ITmdbImageCache images)
     {
+        _home = home;
         _trailers = trailers;
         _images = images;
         _discovery = discovery;
@@ -134,6 +138,9 @@ public class DiscoveryController : BaseJellyfinApiController
     public ActionResult SaveTop10Settings([FromBody] Top10Settings settings)
     {
         _discovery.SaveTop10Settings(settings);
+
+        // The top 10 rows of the home page and of each library are prepared with the new choice
+        _home.RequestBuild();
         return NoContent();
     }
 

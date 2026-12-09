@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Database.Implementations.Entities;
@@ -19,6 +20,11 @@ public interface IHomeSnapshotService
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task.</returns>
     Task BuildAsync(IProgress<double> progress, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Prepares the shared part again in the background (after a change that shows on it, like the top 10).
+    /// </summary>
+    void RequestBuild();
 
     /// <summary>
     /// Gets the prepared part of the home page, with only what the user can see.
@@ -49,4 +55,15 @@ public interface IHomeSnapshotService
     /// <param name="libraryId">The library id.</param>
     /// <returns>The rows.</returns>
     HomePersonalDto GetLibraryPersonal(User user, Guid libraryId);
+
+    /// <summary>
+    /// Gets the recommendations of the user inside one library of movies, series or both: titles of that library
+    /// like the ones they watched last ("because you watched …") or liked.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="libraryId">The library id.</param>
+    /// <param name="count">How many rows at most.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>The rows (empty for other kinds of library or when nothing was watched or liked).</returns>
+    Task<List<HomeShelf>> GetLibraryRecommendationsAsync(User user, Guid libraryId, int count, CancellationToken cancellationToken);
 }

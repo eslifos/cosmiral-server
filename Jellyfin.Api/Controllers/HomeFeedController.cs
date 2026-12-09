@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using Jellyfin.Api.Extensions;
 using MediaBrowser.Controller.Home;
 using MediaBrowser.Controller.Library;
@@ -103,5 +107,27 @@ public class HomeFeedController : BaseJellyfinApiController
         }
 
         return _home.GetLibraryPersonal(user, libraryId);
+    }
+
+    /// <summary>
+    /// Gets the recommendations of the current user inside a library of movies, series or both: titles of that
+    /// library like the ones they watched last or liked.
+    /// </summary>
+    /// <param name="libraryId">The library id.</param>
+    /// <param name="count">How many rows at most (1 to 4).</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="200">Rows returned.</response>
+    /// <returns>The rows.</returns>
+    [HttpGet("Library/{libraryId}/Recommendations")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult<List<HomeShelf>>> GetLibraryRecommendations([FromRoute] Guid libraryId, [FromQuery] int count = 2, CancellationToken cancellationToken = default)
+    {
+        var user = _userManager.GetUserById(User.GetUserId());
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        return await _home.GetLibraryRecommendationsAsync(user, libraryId, Math.Clamp(count, 1, 4), cancellationToken).ConfigureAwait(false);
     }
 }
