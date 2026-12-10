@@ -1057,24 +1057,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
         {
             var libraries = Libraries().ToDictionary(l => l.Id);
 
-            // Libraries created (or first filled) since the last full preparation get their block now, and the
-            // ones removed lose it, instead of waiting hours for the scheduled task. Visits read this list while
-            // it is prepared: a new one replaces it at once.
-            var blocks = snapshot.Blocks.Where(b => libraries.ContainsKey(b.LibraryId)).ToList();
-            var known = blocks.Select(b => b.LibraryId).ToHashSet();
-            foreach (var library in libraries.Values.Where(l => !known.Contains(l.Id)))
-            {
-                var added = await BuildBlockAsync(library, CancellationToken.None).ConfigureAwait(false);
-                if (added.Rows.Count > 0)
-                {
-                    blocks.Add(added);
-                    _logger.LogInformation("Home page: block of the new library {Library} prepared", library.Name);
-                }
-            }
-
-            snapshot.Blocks = blocks;
-
-            foreach (var block in blocks)
+            foreach (var block in snapshot.Blocks)
             {
                 if (!libraries.TryGetValue(block.LibraryId, out var library))
                 {
