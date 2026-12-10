@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
@@ -48,9 +47,7 @@ namespace Jellyfin.Api.Controllers;
 [Route("")]
 public class LibraryController : BaseJellyfinApiController
 {
-    private static readonly TimeSpan _countsLifetime = TimeSpan.FromMinutes(1);
-    private static readonly ConcurrentDictionary<(Guid User, bool? Favorite), (DateTime At, ItemCounts Counts)> _countsCache = new();
-    private static readonly ConcurrentDictionary<(Guid User, bool? Favorite), Lazy<Task<ItemCounts>>> _countsRunning = new();
+    private static readonly LastKnownResultCache<ItemCounts> _countsCache = new("cosmiral-item-counts.json", TimeSpan.FromMinutes(5));
 
     private readonly IProviderManager _providerManager;
     private readonly ISimilarItemsManager _similarItemsManager;
@@ -467,39 +464,26 @@ public class LibraryController : BaseJellyfinApiController
             ? null
             : _userManager.GetUserById(userId.Value);
 
-        // Counting the whole library is heavy: right after a restart it took minutes, and every reload of the
-        // dashboard started one more. The same count is shared while it runs and kept for a minute.
-        var key = (user?.Id ?? Guid.Empty, isFavorite);
-        if (_countsCache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.At < _countsLifetime)
-        {
-            return cached.Counts;
-        }
-
+        // Counting the whole library reads every row of the items table (minutes on a NAS disk). The dashboard gets
+        // the last known numbers right away and they are recounted in the background; restarts keep them.
+        var key = string.Create(CultureInfo.InvariantCulture, $"{user?.Id ?? Guid.Empty:N}|{isFavorite}");
         var libraryManager = _libraryManager;
-        var running = _countsRunning.GetOrAdd(key, k => new Lazy<Task<ItemCounts>>(() => Task.Run(() =>
-        {
-            try
+        var counts = await _countsCache.GetAsync(
+            key,
+            _serverConfigurationManager.ApplicationPaths.DataPath,
+            () => libraryManager.GetItemCounts(new InternalItemsQuery(user)
             {
-                var counts = libraryManager.GetItemCounts(new InternalItemsQuery(user)
+                Recursive = true,
+                IsVirtualItem = false,
+                IsFavorite = isFavorite,
+                DtoOptions = new DtoOptions(false)
                 {
-                    Recursive = true,
-                    IsVirtualItem = false,
-                    IsFavorite = isFavorite,
-                    DtoOptions = new DtoOptions(false)
-                    {
-                        EnableImages = false
-                    }
-                });
-                _countsCache[k] = (DateTime.UtcNow, counts);
-                return counts;
-            }
-            finally
-            {
-                _countsRunning.TryRemove(k, out _);
-            }
-        })));
+                    EnableImages = false
+                }
+            }),
+            _logger).ConfigureAwait(false);
 
-        return await running.Value.ConfigureAwait(false);
+        return counts ?? new ItemCounts();
     }
 
     /// <summary>

@@ -1,12 +1,13 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Jellyfin.Api.Helpers;
 using Jellyfin.Api.Models.LibraryDtos;
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
@@ -25,13 +26,12 @@ namespace Jellyfin.Api.Controllers;
 [Authorize(Policy = Policies.RequiresElevation)]
 public class LibraryStatsController : BaseJellyfinApiController
 {
-    private static readonly TimeSpan _cacheLifetime = TimeSpan.FromMinutes(5);
-    private static readonly ConcurrentDictionary<Guid, LibraryStatsDto> _cache = new();
-    private static readonly ConcurrentDictionary<Guid, Lazy<Task<LibraryStatsDto?>>> _running = new();
+    private static readonly LastKnownResultCache<LibraryStatsDto> _cache = new("cosmiral-library-stats.json", TimeSpan.FromMinutes(5));
 
     private readonly ILibraryManager _libraryManager;
     private readonly ITaskManager _taskManager;
     private readonly ILogger<LibraryStatsController> _logger;
+    private readonly IApplicationPaths _paths;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="LibraryStatsController"/> class.
@@ -39,11 +39,13 @@ public class LibraryStatsController : BaseJellyfinApiController
     /// <param name="libraryManager">Instance of the <see cref="ILibraryManager"/> interface.</param>
     /// <param name="taskManager">Instance of the <see cref="ITaskManager"/> interface.</param>
     /// <param name="logger">Instance of the <see cref="ILogger{LibraryStatsController}"/> interface.</param>
-    public LibraryStatsController(ILibraryManager libraryManager, ITaskManager taskManager, ILogger<LibraryStatsController> logger)
+    /// <param name="paths">Instance of the <see cref="IApplicationPaths"/> interface.</param>
+    public LibraryStatsController(ILibraryManager libraryManager, ITaskManager taskManager, ILogger<LibraryStatsController> logger, IApplicationPaths paths)
     {
         _libraryManager = libraryManager;
         _taskManager = taskManager;
         _logger = logger;
+        _paths = paths;
     }
 
     /// <summary>
@@ -68,21 +70,10 @@ public class LibraryStatsController : BaseJellyfinApiController
                 continue;
             }
 
-            // Old numbers are returned right away and recomputed in the background, so the page never waits
-            if (!refresh && _cache.TryGetValue(id, out var cached))
-            {
-                result.Add(cached);
-                if (DateTime.UtcNow - cached.ComputedAt >= _cacheLifetime)
-                {
-                    _ = ComputeOnceAsync(id, lastLibraryScan);
-                }
-
-                continue;
-            }
-
-            // No numbers yet (after a restart): every request waits for the same computation, instead of each
-            // one starting its own (reloads of the page piled them up for minutes)
-            if (await ComputeOnceAsync(id, lastLibraryScan).ConfigureAwait(false) is { } stats)
+            // Counting a big library reads the whole items table (minutes on a NAS disk): the last known numbers are
+            // returned right away and recomputed in the background, and kept in a file so a restart does not lose them
+            var libraryId = id;
+            if (await _cache.GetAsync(libraryId.ToString("N"), _paths.DataPath, () => Compute(libraryId, lastLibraryScan), _logger, refresh).ConfigureAwait(false) is { } stats)
             {
                 result.Add(stats);
             }
@@ -90,31 +81,6 @@ public class LibraryStatsController : BaseJellyfinApiController
 
         return result;
     }
-
-    /// <summary>The statistics of a library, computed by only one request at a time; the others share it.</summary>
-    private Task<LibraryStatsDto?> ComputeOnceAsync(Guid libraryId, DateTime? lastLibraryScan)
-        => _running.GetOrAdd(libraryId, id => new Lazy<Task<LibraryStatsDto?>>(() => Task.Run(() =>
-        {
-            try
-            {
-                var fresh = Compute(id, lastLibraryScan);
-                if (fresh is not null)
-                {
-                    _cache[id] = fresh;
-                }
-
-                return fresh;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Could not compute the statistics of library {LibraryId}", id);
-                return _cache.TryGetValue(id, out var old) ? old : null;
-            }
-            finally
-            {
-                _running.TryRemove(id, out _);
-            }
-        }))).Value;
 
     private LibraryStatsDto? Compute(Guid libraryId, DateTime? lastLibraryScan)
     {
