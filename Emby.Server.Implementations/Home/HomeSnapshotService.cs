@@ -50,6 +50,12 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
     /// <summary>Quiet time after the last library change before the rows of what is new are prepared again.</summary>
     private static readonly TimeSpan _recentDelay = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// Longest wait for those rows while changes keep coming: metadata refreshes, image downloads and plugins update
+    /// items every few seconds for hours, and waiting for a quiet minute left new episodes out of the page all day.
+    /// </summary>
+    private static readonly TimeSpan _recentMaxDelay = TimeSpan.FromMinutes(5);
+
     /// <summary>The rows that change when something is added, released or airs.</summary>
     private static readonly HashSet<string> _recentKeys = new(StringComparer.Ordinal)
     {
@@ -73,6 +79,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
     private HomeSnapshot? _snapshot;
     private int _loaded;
     private int _firstBuildStarted;
+    private long _recentPendingSince;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="HomeSnapshotService"/> class.
@@ -1030,17 +1037,29 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
     {
         if (e.Item is Video or Series or Season or MusicAlbum or Audio or Book or Photo)
         {
-            // Many changes come together (a scan, a whole season): wait until they stop
-            _recentTimer.Change(_recentDelay, Timeout.InfiniteTimeSpan);
+            // Many changes come together (a scan, a whole season): wait until they stop, but never longer than
+            // _recentMaxDelay since the first change still waiting
+            var now = DateTime.UtcNow.Ticks;
+            var since = Interlocked.CompareExchange(ref _recentPendingSince, now, 0);
+            _recentTimer.Change(RecentDelay(since == 0 ? now : since, now), Timeout.InfiniteTimeSpan);
         }
     }
 
+    /// <summary>How long to wait before preparing the rows of what is new, given when the first waiting change came.</summary>
+    internal static TimeSpan RecentDelay(long pendingSinceTicks, long nowTicks)
+    {
+        var left = _recentMaxDelay - TimeSpan.FromTicks(nowTicks - pendingSinceTicks);
+        return left < TimeSpan.Zero ? TimeSpan.Zero : left < _recentDelay ? left : _recentDelay;
+    }
+
     /// <summary>
-    /// Prepares again only the rows of what is new, so an item just added shows up in a minute. The rest of the
+    /// Prepares again only the rows of what is new, so an item just added shows up within minutes. The rest of the
     /// page (banner, top 10, genres) stays as the scheduled task left it.
     /// </summary>
     private async Task RefreshRecentRowsAsync()
     {
+        // Changes from now on wait for the next round
+        Interlocked.Exchange(ref _recentPendingSince, 0);
         if (Load() is not { } snapshot)
         {
             return;
