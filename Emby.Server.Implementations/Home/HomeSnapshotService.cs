@@ -311,25 +311,76 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
         var snapshot = Current();
         var page = new HomeLibraryPageDto { Ready = snapshot is not null, Built = snapshot?.Built };
         if (snapshot is null
-            || snapshot.Blocks.Find(b => b.LibraryId.Equals(libraryId)) is not { } block
-            || !_userViewManager.GetUserViews(new UserViewQuery { User = user }).Any(v => v.Id.Equals(libraryId)))
+            || _userViewManager.GetUserViews(new UserViewQuery { User = user }).OfType<Folder>().FirstOrDefault(v => v.Id.Equals(libraryId)) is not { } library)
         {
             return page;
         }
 
-        var visible = Visibility(user, snapshot);
-        page.Block = new HomeBlock
+        if (snapshot.Blocks.Find(b => b.LibraryId.Equals(libraryId)) is { } block)
         {
-            LibraryId = block.LibraryId,
-            Name = block.Name,
-            CollectionType = block.CollectionType,
-            Hero = Only(visible, block.Hero),
-            Spotlight = Unwatched(user, visible, block.Spotlight),
-            Rows = Shelves(visible, block.Rows),
-            Extra = Shelves(visible, block.Extra),
-            Upcoming = Releases(visible, block.Upcoming)
-        };
+            var visible = Visibility(user, snapshot);
+            page.Block = new HomeBlock
+            {
+                LibraryId = block.LibraryId,
+                Name = block.Name,
+                CollectionType = block.CollectionType,
+                Hero = Only(visible, block.Hero),
+                Spotlight = Unwatched(user, visible, block.Spotlight),
+                Rows = Shelves(visible, block.Rows),
+                Extra = Shelves(visible, block.Extra),
+                Upcoming = Releases(visible, block.Upcoming)
+            };
+        }
+
+        // A library just created, or with only a few titles, has no rows yet: what it holds is shown anyway
+        if (page.Block is not { Rows.Count: > 0 } && page.Block is not { Spotlight.Count: > 0 } && page.Block is not { Hero.Count: > 0 })
+        {
+            var type = (library as ICollectionFolder)?.CollectionType;
+            page.Block ??= new HomeBlock { LibraryId = library.Id, Name = library.Name, CollectionType = type?.ToString() };
+            if (NewestOf(user, library, type) is { Items.Count: > 0 } newest)
+            {
+                page.Block.Rows = [newest];
+            }
+        }
+
         return page;
+    }
+
+    /// <summary>The latest titles of a library as the user sees them, even a few and without artwork.</summary>
+    private HomeShelf? NewestOf(User user, Folder library, CollectionType? type)
+    {
+        BaseItemKind[] kinds = type switch
+        {
+            CollectionType.movies => [BaseItemKind.Movie],
+            CollectionType.tvshows => [BaseItemKind.Series],
+            CollectionType.music => [BaseItemKind.MusicAlbum],
+            CollectionType.books => [BaseItemKind.Book, BaseItemKind.AudioBook, BaseItemKind.MusicAlbum],
+            CollectionType.musicvideos => [BaseItemKind.MusicVideo],
+            CollectionType.homevideos => [BaseItemKind.Video, BaseItemKind.Movie],
+            CollectionType.photos => [BaseItemKind.Photo, BaseItemKind.PhotoAlbum],
+            _ => [BaseItemKind.Movie, BaseItemKind.Series, BaseItemKind.Video]
+        };
+        var shape = type switch
+        {
+            CollectionType.music or CollectionType.photos => "square",
+            CollectionType.homevideos or CollectionType.musicvideos => "wide",
+            _ => "poster"
+        };
+
+        var items = Safe(() => _libraryManager.GetItemList(new InternalItemsQuery(user)
+        {
+            AncestorIds = [library.Id],
+            Recursive = true,
+            IncludeItemTypes = kinds,
+            IsVirtualItem = false,
+            OrderBy = [(ItemSortBy.DateCreated, SortOrder.Descending)],
+            Limit = RowSize,
+            CollapseBoxSetItems = false,
+            EnableTotalRecordCount = false,
+            DtoOptions = new DtoOptions(false)
+        }).ToList());
+
+        return items.Count == 0 ? null : new HomeShelf { Key = "latest", Shape = shape, Items = items.Select(i => Card(i, withDetails: false)).ToList() };
     }
 
     /// <inheritdoc />
@@ -1005,7 +1056,25 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
         try
         {
             var libraries = Libraries().ToDictionary(l => l.Id);
-            foreach (var block in snapshot.Blocks)
+
+            // Libraries created (or first filled) since the last full preparation get their block now, and the
+            // ones removed lose it, instead of waiting hours for the scheduled task. Visits read this list while
+            // it is prepared: a new one replaces it at once.
+            var blocks = snapshot.Blocks.Where(b => libraries.ContainsKey(b.LibraryId)).ToList();
+            var known = blocks.Select(b => b.LibraryId).ToHashSet();
+            foreach (var library in libraries.Values.Where(l => !known.Contains(l.Id)))
+            {
+                var added = await BuildBlockAsync(library, CancellationToken.None).ConfigureAwait(false);
+                if (added.Rows.Count > 0)
+                {
+                    blocks.Add(added);
+                    _logger.LogInformation("Home page: block of the new library {Library} prepared", library.Name);
+                }
+            }
+
+            snapshot.Blocks = blocks;
+
+            foreach (var block in blocks)
             {
                 if (!libraries.TryGetValue(block.LibraryId, out var library))
                 {
