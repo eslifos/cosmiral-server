@@ -27,7 +27,7 @@ public class LibraryStatsController : BaseJellyfinApiController
 {
     private static readonly TimeSpan _cacheLifetime = TimeSpan.FromMinutes(5);
     private static readonly ConcurrentDictionary<Guid, LibraryStatsDto> _cache = new();
-    private static readonly ConcurrentDictionary<Guid, byte> _computing = new();
+    private static readonly ConcurrentDictionary<Guid, Lazy<Task<LibraryStatsDto?>>> _running = new();
 
     private readonly ILibraryManager _libraryManager;
     private readonly ITaskManager _taskManager;
@@ -54,7 +54,7 @@ public class LibraryStatsController : BaseJellyfinApiController
     /// <returns>The statistics of each library.</returns>
     [HttpGet]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public ActionResult<IEnumerable<LibraryStatsDto>> GetLibraryStats([FromQuery] bool refresh = false)
+    public async Task<ActionResult<IEnumerable<LibraryStatsDto>>> GetLibraryStats([FromQuery] bool refresh = false)
     {
         var lastLibraryScan = _taskManager.ScheduledTasks
             .FirstOrDefault(t => string.Equals(t.ScheduledTask.Key, "RefreshLibrary", StringComparison.Ordinal))?
@@ -72,43 +72,49 @@ public class LibraryStatsController : BaseJellyfinApiController
             if (!refresh && _cache.TryGetValue(id, out var cached))
             {
                 result.Add(cached);
-                if (DateTime.UtcNow - cached.ComputedAt >= _cacheLifetime && _computing.TryAdd(id, 0))
+                if (DateTime.UtcNow - cached.ComputedAt >= _cacheLifetime)
                 {
-                    var libraryId = id;
-                    _ = Task.Run(() =>
-                    {
-                        try
-                        {
-                            var fresh = Compute(libraryId, lastLibraryScan);
-                            if (fresh is not null)
-                            {
-                                _cache[libraryId] = fresh;
-                            }
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.LogWarning(ex, "Could not compute the statistics of library {LibraryId}", libraryId);
-                        }
-                        finally
-                        {
-                            _computing.TryRemove(libraryId, out _);
-                        }
-                    });
+                    _ = ComputeOnceAsync(id, lastLibraryScan);
                 }
 
                 continue;
             }
 
-            var stats = Compute(id, lastLibraryScan);
-            if (stats is not null)
+            // No numbers yet (after a restart): every request waits for the same computation, instead of each
+            // one starting its own (reloads of the page piled them up for minutes)
+            if (await ComputeOnceAsync(id, lastLibraryScan).ConfigureAwait(false) is { } stats)
             {
-                _cache[id] = stats;
                 result.Add(stats);
             }
         }
 
         return result;
     }
+
+    /// <summary>The statistics of a library, computed by only one request at a time; the others share it.</summary>
+    private Task<LibraryStatsDto?> ComputeOnceAsync(Guid libraryId, DateTime? lastLibraryScan)
+        => _running.GetOrAdd(libraryId, id => new Lazy<Task<LibraryStatsDto?>>(() => Task.Run(() =>
+        {
+            try
+            {
+                var fresh = Compute(id, lastLibraryScan);
+                if (fresh is not null)
+                {
+                    _cache[id] = fresh;
+                }
+
+                return fresh;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Could not compute the statistics of library {LibraryId}", id);
+                return _cache.TryGetValue(id, out var old) ? old : null;
+            }
+            finally
+            {
+                _running.TryRemove(id, out _);
+            }
+        }))).Value;
 
     private LibraryStatsDto? Compute(Guid libraryId, DateTime? lastLibraryScan)
     {
