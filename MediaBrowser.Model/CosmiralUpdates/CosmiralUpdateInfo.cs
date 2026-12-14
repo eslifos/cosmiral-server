@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace MediaBrowser.Model.CosmiralUpdates;
 
@@ -90,6 +91,11 @@ public class CosmiralUpdateInfo
     public string? ReleaseNotes { get; set; }
 
     /// <summary>
+    /// Gets or sets what changed in each version after the installed one, newest first.
+    /// </summary>
+    public IReadOnlyList<CosmiralReleaseChanges> Changes { get; set; } = [];
+
+    /// <summary>
     /// Gets or sets when the newest version was published.
     /// </summary>
     public DateTime? PublishedAt { get; set; }
@@ -133,4 +139,25 @@ public class CosmiralUpdateInfo
     /// Gets or sets why the last attempt failed.
     /// </summary>
     public string? Error { get; set; }
+}
+
+/// <summary>
+/// What changed in one version of Cosmiral.
+/// </summary>
+public class CosmiralReleaseChanges
+{
+    /// <summary>
+    /// Gets or sets the version.
+    /// </summary>
+    public string Version { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets when it was published.
+    /// </summary>
+    public DateTime? PublishedAt { get; set; }
+
+    /// <summary>
+    /// Gets or sets the changes, one sentence each.
+    /// </summary>
+    public string[] Items { get; set; } = [];
 }

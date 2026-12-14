@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Formats.Tar;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Security.Cryptography;
@@ -16,6 +18,7 @@ using MediaBrowser.Common.Net;
 using MediaBrowser.Controller.CosmiralNotifications;
 using MediaBrowser.Controller.CosmiralUpdates;
 using MediaBrowser.Model.CosmiralUpdates;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Emby.Server.Implementations.CosmiralUpdates;
@@ -25,7 +28,9 @@ namespace Emby.Server.Implementations.CosmiralUpdates;
 /// cosmiral-version.txt file the release workflow puts next to the server. Windows downloads the installer,
 /// checks it against the published SHA256SUMS and runs it from a scheduled task (outside the service, which
 /// the installer stops). The .deb package only asks for the version: a root service of the package downloads,
-/// checks and installs it, so nothing written by the server's user is installed as root.
+/// checks and installs it, so nothing written by the server's user is installed as root. Docker and the portable
+/// folder download the Linux package into the data folder and stop with <see cref="SelfUpdateExitCode"/>: their
+/// launcher (entrypoint.sh, start.sh) starts again with the newest of its own version and the downloaded one.
 /// </summary>
 public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDisposable
 {
@@ -35,7 +40,16 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
     /// <summary>Where the .deb package asks its root service for an update (see cosmiral-update.path).</summary>
     public const string DebianRequestFolder = "/var/lib/cosmiral/update";
 
+    /// <summary>Exit code that tells the launcher of Docker and the portable folder to start the new version.</summary>
+    public const int SelfUpdateExitCode = 75;
+
+    /// <summary>Set to 1 by the launchers that can start a version downloaded from the control panel.</summary>
+    public const string SelfUpdateVariable = "COSMIRAL_SELF_UPDATE";
+
     private const string WindowsTaskName = "CosmiralActualizar";
+
+    /// <summary>The heading of the list of changes in the notes of a release (written by the release workflow).</summary>
+    private const string ChangesHeading = "## Novedades";
 
     /// <summary>How long an installation may take before it is taken as failed (the server did not restart).</summary>
     private static readonly TimeSpan _installTimeout = TimeSpan.FromMinutes(15);
@@ -44,12 +58,14 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
     private readonly IApplicationPaths _paths;
     private readonly ICosmiralNotificationService _notifications;
     private readonly ILogger<CosmiralUpdateService> _logger;
+    private readonly IHostApplicationLifetime _lifetime;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _checkLock = new(1, 1);
     private readonly string? _currentVersion;
     private readonly CosmiralInstallKind _installKind;
 
     private Release? _latest;
+    private List<CosmiralReleaseChanges> _changes = [];
     private DateTime? _checkedAt;
     private string? _checkError;
     private CosmiralUpdateState _state;
@@ -64,12 +80,15 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
     /// <param name="paths">The application paths.</param>
     /// <param name="notifications">The notification center (new version, for the administrators).</param>
     /// <param name="logger">The logger.</param>
+    /// <param name="lifetime">The application lifetime, to stop when the launcher must start a new version.</param>
     public CosmiralUpdateService(
         IHttpClientFactory httpClientFactory,
         IApplicationPaths paths,
         ICosmiralNotificationService notifications,
-        ILogger<CosmiralUpdateService> logger)
+        ILogger<CosmiralUpdateService> logger,
+        IHostApplicationLifetime lifetime)
     {
+        _lifetime = lifetime;
         _httpClientFactory = httpClientFactory;
         _paths = paths;
         _notifications = notifications;
@@ -81,6 +100,9 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
     private string LastNotifiedPath => Path.Combine(_paths.DataPath, "cosmiral-update.json");
 
     private string WindowsDownloadFolder => Path.Combine(_paths.DataPath, "updates");
+
+    /// <summary>Where Docker and the portable folder keep the versions installed from the control panel.</summary>
+    private string LinuxAppFolder => Path.Combine(_paths.ProgramDataPath, "cosmiral-app");
 
     /// <summary>
     /// Compares two versions like 12.4.0-13.
@@ -142,6 +164,115 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
         return null;
     }
 
+    /// <summary>
+    /// The changes listed in the notes of a release: the list right under "## Novedades".
+    /// </summary>
+    /// <param name="notes">The notes of the release.</param>
+    /// <returns>The changes, without the leading "- "; empty when the notes have none.</returns>
+    public static IReadOnlyList<string> ParseChanges(string? notes)
+    {
+        var changes = new List<string>();
+        var inside = false;
+        foreach (var raw in (notes ?? string.Empty).Split('\n'))
+        {
+            var line = raw.TrimEnd('\r');
+            if (line.StartsWith('#'))
+            {
+                inside = line.Trim() == ChangesHeading;
+            }
+            else if (inside && line.StartsWith("- ", StringComparison.Ordinal) && line.Length > 2)
+            {
+                changes.Add(line[2..].Trim());
+            }
+            else if (line.Trim().Length > 0)
+            {
+                // Any other paragraph ends the list
+                inside = false;
+            }
+        }
+
+        return changes;
+    }
+
+    /// <summary>
+    /// Installs a downloaded Linux package as a version the launcher can start: extracts it beside the others,
+    /// checks it is the expected version, marks it as the one to start and removes the older copies.
+    /// </summary>
+    /// <param name="package">The downloaded cosmiral-VERSION-linux-ARCH.tar.gz.</param>
+    /// <param name="appFolder">The folder of the versions (cosmiral-app in the data folder).</param>
+    /// <param name="version">The version the package must hold.</param>
+    /// <param name="runningFolder">The folder of the version running now (kept).</param>
+    internal static void InstallLinuxPackage(string package, string appFolder, string version, string runningFolder)
+    {
+        var versions = Path.Combine(appFolder, "versiones");
+        Directory.CreateDirectory(versions);
+        var temp = Path.Combine(versions, "." + version + ".tmp");
+        if (Directory.Exists(temp))
+        {
+            Directory.Delete(temp, true);
+        }
+
+        Directory.CreateDirectory(temp);
+        try
+        {
+            using (var file = File.OpenRead(package))
+            using (var gzip = new GZipStream(file, CompressionMode.Decompress))
+            {
+                TarFile.ExtractToDirectory(gzip, temp, true);
+            }
+
+            // The package holds one folder, cosmiral-VERSION-linux-ARCH
+            var content = File.Exists(Path.Combine(temp, "server", "cosmiral-version.txt"))
+                ? temp
+                : Directory.GetDirectories(temp).SingleOrDefault() ?? temp;
+            var versionFile = Path.Combine(content, "server", "cosmiral-version.txt");
+            if (!File.Exists(versionFile)
+                || File.ReadAllText(versionFile).Trim().TrimStart('v') != version
+                || !File.Exists(Path.Combine(content, "server", "jellyfin")))
+            {
+                throw new UpdateException("BadPackage");
+            }
+
+            var target = Path.Combine(versions, version);
+            if (Directory.Exists(target))
+            {
+                Directory.Delete(target, true);
+            }
+
+            Directory.Move(content, target);
+        }
+        finally
+        {
+            if (Directory.Exists(temp))
+            {
+                Directory.Delete(temp, true);
+            }
+        }
+
+        // The version to start, written last and in one step
+        var marker = Path.Combine(appFolder, "actual");
+        File.WriteAllText(marker + ".tmp", version + "\n");
+        File.Move(marker + ".tmp", marker, true);
+
+        // Older copies are not needed, except the one running now (the launcher may still go back to it)
+        var running = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(runningFolder, "..")));
+        foreach (var folder in Directory.EnumerateDirectories(versions))
+        {
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            if (Path.GetFileName(full) != version && full != running)
+            {
+                try
+                {
+                    Directory.Delete(full, true);
+                }
+                catch (IOException)
+                {
+                    // Removed on the next update
+                }
+            }
+        }
+    }
+
     /// <inheritdoc />
     public void Dispose() => _checkLock.Dispose();
 
@@ -165,12 +296,14 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
                 UpdateAvailable = IsNewer(latest?.Version, _currentVersion),
                 ReleaseUrl = latest?.Url,
                 ReleaseNotes = latest?.Notes,
+                Changes = _changes,
                 PublishedAt = latest?.PublishedAt,
                 CheckedAt = _checkedAt,
                 CheckError = _checkError,
                 InstallKind = _installKind,
                 CanInstall = CanInstall(),
-                DownloadUrl = latest is null ? null : AssetFor(latest)?.Url ?? latest.Url,
+                // Only a file for this system: never a page to look for it
+                DownloadUrl = latest is null ? null : AssetFor(latest)?.Url,
                 State = _state,
                 Progress = _progress,
                 Error = _error
@@ -189,10 +322,20 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
         await _checkLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var release = await GetLatestReleaseAsync(cancellationToken).ConfigureAwait(false);
+            var releases = await GetReleasesAsync(cancellationToken).ConfigureAwait(false);
+            var release = releases.OrderByDescending(r => r.Version, Comparer<string>.Create((a, b) => IsNewer(a, b) ? 1 : IsNewer(b, a) ? -1 : 0)).First();
+
+            // What changed in every version after the installed one, newest first
+            var changes = releases
+                .Where(r => IsNewer(r.Version, _currentVersion))
+                .OrderByDescending(r => r.Version, Comparer<string>.Create((a, b) => IsNewer(a, b) ? 1 : IsNewer(b, a) ? -1 : 0))
+                .Select(r => new CosmiralReleaseChanges { Version = r.Version, PublishedAt = r.PublishedAt, Items = ParseChanges(r.Notes).ToArray() })
+                .Where(c => c.Items.Length > 0)
+                .ToList();
             lock (_lock)
             {
                 _latest = release;
+                _changes = changes;
                 _checkedAt = DateTime.UtcNow;
                 _checkError = null;
             }
@@ -251,9 +394,13 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
             {
                 await InstallWindowsAsync(release, cancellationToken).ConfigureAwait(false);
             }
-            else
+            else if (_installKind == CosmiralInstallKind.Debian)
             {
                 await RequestDebianInstallAsync(release, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await InstallLinuxAsync(release, cancellationToken).ConfigureAwait(false);
             }
 
             lock (_lock)
@@ -324,6 +471,8 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
         CosmiralInstallKind.Windows => true,
         // Packages from before the control panel could install do not have the root service yet
         CosmiralInstallKind.Debian => File.Exists("/lib/systemd/system/cosmiral-update.path") && Directory.Exists(DebianRequestFolder),
+        // Launchers from before the control panel could install do not start a downloaded version
+        CosmiralInstallKind.Docker or CosmiralInstallKind.Portable => Environment.GetEnvironmentVariable(SelfUpdateVariable) == "1",
         _ => false
     };
 
@@ -335,15 +484,16 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
         {
             CosmiralInstallKind.Windows => $"cosmiral-{release.Version}-windows-x64-setup.exe",
             CosmiralInstallKind.Debian => $"cosmiral_{release.Version}_{arch}.deb",
-            CosmiralInstallKind.Portable => $"cosmiral-{release.Version}-linux-{arch}.tar.gz",
+            CosmiralInstallKind.Portable or CosmiralInstallKind.Docker => $"cosmiral-{release.Version}-linux-{arch}.tar.gz",
             _ => null
         };
         return name is null ? null : release.Assets.FirstOrDefault(a => a.Name == name);
     }
 
-    private async Task<Release> GetLatestReleaseAsync(CancellationToken cancellationToken)
+    /// <summary>The published versions (the newest 30), to know the latest one and what changed since the installed one.</summary>
+    private async Task<List<Release>> GetReleasesAsync(CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases/latest");
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases?per_page=30");
         request.Headers.UserAgent.ParseAdd("Cosmiral/" + (_currentVersion ?? "0"));
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var response = await _httpClientFactory.CreateClient(NamedClient.Default).SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -352,49 +502,59 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
         await using (stream.ConfigureAwait(false))
         {
             using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
-            var root = json.RootElement;
-            var tag = root.GetProperty("tag_name").GetString() ?? string.Empty;
-            if (ParseVersion(tag) is null)
+            var releases = new List<Release>();
+            foreach (var root in json.RootElement.EnumerateArray())
             {
-                throw new JsonException("Unexpected release name " + tag);
-            }
-
-            var assets = new List<Asset>();
-            if (root.TryGetProperty("assets", out var list))
-            {
-                foreach (var asset in list.EnumerateArray())
+                var tag = root.TryGetProperty("tag_name", out var tagName) ? tagName.GetString() ?? string.Empty : string.Empty;
+                var hidden = (root.TryGetProperty("draft", out var draft) && draft.GetBoolean())
+                    || (root.TryGetProperty("prerelease", out var pre) && pre.GetBoolean());
+                if (!hidden && ParseVersion(tag) is not null)
                 {
-                    if (asset.GetProperty("name").GetString() is { } name && asset.GetProperty("browser_download_url").GetString() is { } url)
-                    {
-                        assets.Add(new Asset(name, url));
-                    }
+                    releases.Add(ReadRelease(root, tag));
                 }
             }
 
-            return new Release(
-                tag.TrimStart('v'),
-                root.TryGetProperty("html_url", out var html) ? html.GetString() : null,
-                root.TryGetProperty("body", out var body) ? body.GetString() : null,
-                root.TryGetProperty("published_at", out var date) && date.TryGetDateTime(out var published) ? published.ToUniversalTime() : null,
-                assets);
+            return releases.Count > 0 ? releases : throw new JsonException("No published versions");
         }
     }
 
-    private async Task InstallWindowsAsync(Release release, CancellationToken cancellationToken)
+    private static Release ReadRelease(JsonElement root, string tag)
     {
-        var asset = AssetFor(release) ?? throw new UpdateException("NoFile");
+        var assets = new List<Asset>();
+        if (root.TryGetProperty("assets", out var list))
+        {
+            foreach (var asset in list.EnumerateArray())
+            {
+                if (asset.GetProperty("name").GetString() is { } name && asset.GetProperty("browser_download_url").GetString() is { } url)
+                {
+                    assets.Add(new Asset(name, url));
+                }
+            }
+        }
+
+        return new Release(
+            tag.TrimStart('v'),
+            root.TryGetProperty("html_url", out var html) ? html.GetString() : null,
+            root.TryGetProperty("body", out var body) ? body.GetString() : null,
+            root.TryGetProperty("published_at", out var date) && date.TryGetDateTime(out var published) ? published.ToUniversalTime() : null,
+            assets);
+    }
+
+    /// <summary>Downloads a file of a release into a folder, showing the progress, and checks it against SHA256SUMS.</summary>
+    private async Task<string> DownloadVerifiedAsync(Release release, Asset asset, string folder, CancellationToken cancellationToken)
+    {
         var sums = release.Assets.FirstOrDefault(a => a.Name == "SHA256SUMS") ?? throw new UpdateException("NoChecksum");
         var client = _httpClientFactory.CreateClient(NamedClient.Default);
         var expected = FindChecksum(await client.GetStringAsync(sums.Url, cancellationToken).ConfigureAwait(false), asset.Name)
             ?? throw new UpdateException("NoChecksum");
 
-        Directory.CreateDirectory(WindowsDownloadFolder);
-        foreach (var old in Directory.EnumerateFiles(WindowsDownloadFolder))
+        Directory.CreateDirectory(folder);
+        foreach (var old in Directory.EnumerateFiles(folder))
         {
             File.Delete(old);
         }
 
-        var installer = Path.Combine(WindowsDownloadFolder, asset.Name);
+        var path = Path.Combine(folder, asset.Name);
         using (var response = await client.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
         {
             response.EnsureSuccessStatusCode();
@@ -402,7 +562,7 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
             var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             await using (input.ConfigureAwait(false))
             {
-                var output = new FileStream(installer, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+                var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
                 await using (output.ConfigureAwait(false))
                 {
                     var buffer = new byte[81920];
@@ -425,7 +585,7 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
         }
 
         string actual;
-        var file = File.OpenRead(installer);
+        var file = File.OpenRead(path);
         await using (file.ConfigureAwait(false))
         {
             actual = Convert.ToHexString(await SHA256.HashDataAsync(file, cancellationToken).ConfigureAwait(false)).ToLowerInvariant();
@@ -433,9 +593,41 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
 
         if (actual != expected)
         {
-            File.Delete(installer);
+            File.Delete(path);
             throw new UpdateException("ChecksumMismatch");
         }
+
+        return path;
+    }
+
+    private async Task InstallLinuxAsync(Release release, CancellationToken cancellationToken)
+    {
+        var asset = AssetFor(release) ?? throw new UpdateException("NoFile");
+        var downloads = Path.Combine(LinuxAppFolder, "descargas");
+        var package = await DownloadVerifiedAsync(release, asset, downloads, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Task.Run(() => InstallLinuxPackage(package, LinuxAppFolder, release.Version, AppContext.BaseDirectory), cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            File.Delete(package);
+        }
+
+        // A moment for the control panel to hear that it is installing; then the launcher starts the new version
+        _logger.LogInformation("Cosmiral {Version} is ready; restarting into it", release.Version);
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            Environment.ExitCode = SelfUpdateExitCode;
+            _lifetime.StopApplication();
+        }, CancellationToken.None);
+    }
+
+    private async Task InstallWindowsAsync(Release release, CancellationToken cancellationToken)
+    {
+        var asset = AssetFor(release) ?? throw new UpdateException("NoFile");
+        var installer = await DownloadVerifiedAsync(release, asset, WindowsDownloadFolder, cancellationToken).ConfigureAwait(false);
 
         // The installer stops this service: it runs from a scheduled task, outside the service's processes
         var script = Path.Combine(WindowsDownloadFolder, "instalar.cmd");
@@ -505,8 +697,8 @@ public sealed partial class CosmiralUpdateService : ICosmiralUpdateService, IDis
 
     private sealed record Release(string Version, string? Url, string? Notes, DateTime? PublishedAt, IReadOnlyList<Asset> Assets);
 
-    /// <summary>A failure with a code the control panel explains (NoFile, NoChecksum, ChecksumMismatch, TaskFailed).</summary>
-    private sealed class UpdateException : Exception
+    /// <summary>A failure with a code the control panel explains (NoFile, NoChecksum, ChecksumMismatch, TaskFailed, BadPackage).</summary>
+    internal sealed class UpdateException : Exception
     {
         public UpdateException(string code)
             : base(code)
