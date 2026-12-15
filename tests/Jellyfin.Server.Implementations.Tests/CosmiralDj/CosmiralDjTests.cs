@@ -92,4 +92,17 @@ public class CosmiralDjTests
         Assert.Equal(wav.Length - 8, BitConverter.ToInt32(wav, 4));
         Assert.Equal(wav.Length - 44, BitConverter.ToInt32(wav, 40));
     }
+
+    [Fact]
+    public void TooSlow_LeavesTheFirstTalkToPiperUnlessTheNaturalVoiceIsKnownToBeFast()
+    {
+        // Unknown speed: tried between songs, not for the first talk (a request given up on keeps it busy)
+        Assert.False(DjVoice.TooSlow(null, 120, TimeSpan.FromSeconds(120)));
+        Assert.True(DjVoice.TooSlow(null, 120, TimeSpan.FromSeconds(8)));
+        // A CPU: 56 s for 110 characters, about 0.5 s each; 120 characters would take 60 s
+        Assert.True(DjVoice.TooSlow(0.5, 120, TimeSpan.FromSeconds(8)));
+        Assert.False(DjVoice.TooSlow(0.5, 120, TimeSpan.FromSeconds(120)));
+        // A GPU: fast enough for the first talk
+        Assert.False(DjVoice.TooSlow(0.02, 120, TimeSpan.FromSeconds(8)));
+    }
 }

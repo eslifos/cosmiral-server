@@ -38,6 +38,13 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
     private static readonly TimeSpan _pendingFor = TimeSpan.FromMinutes(20);
     private static readonly TimeSpan _waitForAudio = TimeSpan.FromSeconds(75);
 
+    // The first talk of a radio is waited for: a slow natural voice leaves it to Piper
+    private static readonly TimeSpan _introVoice = TimeSpan.FromSeconds(8);
+
+    // The model of the DJ is woken when a user with the DJ opens their music, at most this often
+    private static readonly TimeSpan _wakeEvery = TimeSpan.FromMinutes(2);
+    private DateTime _wokenAt = DateTime.MinValue;
+
     private readonly IServerConfigurationManager _config;
     private readonly ILibraryManager _libraryManager;
     private readonly IUserDataManager _userDataManager;
@@ -101,7 +108,15 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
     public CosmiralDjStatus GetStatus(User user)
     {
         var options = Options;
-        return new CosmiralDjStatus { Enabled = options.EnabledUserIds.Contains(user.Id), SongsPerTalk = options.SongsPerTalk };
+        var enabled = options.EnabledUserIds.Contains(user.Id);
+        if (enabled && options.LlmUrl.Length > 0 && DateTime.UtcNow - _wokenAt > _wakeEvery)
+        {
+            // So the first talk does not wait for the model to load
+            _wokenAt = DateTime.UtcNow;
+            _ = Task.Run(() => _writer.WakeAsync(options.LlmUrl, options.LlmModel, _closing.Token), _closing.Token);
+        }
+
+        return new CosmiralDjStatus { Enabled = enabled, SongsPerTalk = options.SongsPerTalk };
     }
 
     /// <inheritdoc />
@@ -285,10 +300,12 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
         var token = _closing.Token;
         try
         {
+            // The model runs on this machine: one talk at a time. The natural voice runs on another computer and
+            // does not hold the others back; Piper waits for its turn inside SpeakAsync.
+            string? text = null;
             await _gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                string? text = null;
                 if (options.LlmUrl.Length > 0)
                 {
                     try
@@ -300,16 +317,16 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
                         _logger.LogWarning("DJ: the model did not answer ({Reason}), a fixed sentence is read", Reason(ex));
                     }
                 }
-
-                talk.Text = text ?? DjWriter.Fixed(moment, _random);
-                var speech = await _voice.SpeakAsync(options, talk.Text, token).ConfigureAwait(false);
-                talk.Voice = speech.Voice;
-                talk.Done.TrySetResult(speech);
             }
             finally
             {
                 _gate.Release();
             }
+
+            talk.Text = text ?? DjWriter.Fixed(moment, _random);
+            var speech = await _voice.SpeakAsync(options, talk.Text, token, moment.Intro ? _introVoice : null, _gate).ConfigureAwait(false);
+            talk.Voice = speech.Voice;
+            talk.Done.TrySetResult(speech);
         }
         catch (OperationCanceledException)
         {

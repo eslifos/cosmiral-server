@@ -198,6 +198,29 @@ internal sealed partial class DjWriter
     }
 
     /// <summary>
+    /// Loads the model in Ollama without asking anything (it unloads after a few idle minutes), so the next talk does
+    /// not wait for it. Errors are ignored: the talk itself says what failed.
+    /// </summary>
+    /// <param name="url">The address of Ollama.</param>
+    /// <param name="model">The model.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task.</returns>
+    public async Task WakeAsync(string url, string model, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var client = _httpClientFactory.CreateClient(MediaBrowser.Common.Net.NamedClient.Default);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            using var response = await client.PostAsJsonAsync(url.TrimEnd('/') + "/api/generate", new WakeRequest { Model = model }, _json, timeout.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            // Off or slow: the talk will use a fixed sentence if it still does not answer
+        }
+    }
+
+    /// <summary>
     /// Asks the model what to say.
     /// </summary>
     /// <param name="url">The address of Ollama.</param>
@@ -290,6 +313,12 @@ internal sealed partial class DjWriter
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex SpacesRegex();
+
+    private sealed class WakeRequest
+    {
+        [JsonPropertyName("model")]
+        public string Model { get; set; } = string.Empty;
+    }
 
     private sealed class OllamaRequest
     {

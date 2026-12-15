@@ -42,8 +42,14 @@ internal sealed class DjVoice
     // A computer that is off does not answer at all: asked again only after a while, so each talk does not wait for it
     private static readonly TimeSpan _downFor = TimeSpan.FromMinutes(2);
 
+    // A talk between songs is ready long before its turn: a slow natural voice (a CPU) has time
+    private static readonly TimeSpan _naturalLimit = TimeSpan.FromSeconds(120);
+
     private readonly IHttpClientFactory _httpClientFactory;
     private DateTime _naturalDownUntil = DateTime.MinValue;
+
+    // How long the natural voice took per character the last time (null: not known yet)
+    private double? _secondsPerChar;
 
     public DjVoice(IHttpClientFactory httpClientFactory)
     {
@@ -85,23 +91,39 @@ internal sealed class DjVoice
     /// <param name="options">The settings.</param>
     /// <param name="text">The text.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="naturalBudget">How long the natural voice may take; null: its usual limit. The first talk of a radio
+    /// is waited for, so it gets little; a slow natural voice is then skipped for it and Piper reads it.</param>
+    /// <param name="fallbackGate">The turn of the work on this machine, taken only while Piper reads.</param>
     /// <returns>The audio; silence when no voice answered.</returns>
-    public async Task<DjSpeech> SpeakAsync(CosmiralDjOptions options, string text, CancellationToken cancellationToken)
+    public async Task<DjSpeech> SpeakAsync(CosmiralDjOptions options, string text, CancellationToken cancellationToken, TimeSpan? naturalBudget = null, SemaphoreSlim? fallbackGate = null)
     {
-        if (options.VoiceUrl.Length > 0 && DateTime.UtcNow >= _naturalDownUntil)
+        var budget = naturalBudget ?? _naturalLimit;
+        if (options.VoiceUrl.Length > 0 && DateTime.UtcNow >= _naturalDownUntil && !TooSlow(_secondsPerChar, text.Length, budget))
         {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(budget);
             try
             {
-                return await NaturalAsync(options, text, cancellationToken).ConfigureAwait(false);
+                return await NaturalAsync(options, text, limit.Token).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
-                _naturalDownUntil = DateTime.UtcNow + _downFor;
+                // Only slow for this budget: it is there, the next talks still use it
+                if (!limit.IsCancellationRequested || budget >= _naturalLimit)
+                {
+                    _naturalDownUntil = DateTime.UtcNow + _downFor;
+                }
             }
         }
 
         if (options.FallbackUrl.Length > 0)
         {
+            // Piper runs next to the server, like the model: one at a time
+            if (fallbackGate is not null)
+            {
+                await fallbackGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             try
             {
                 return await FallbackAsync(options, text, cancellationToken).ConfigureAwait(false);
@@ -110,10 +132,28 @@ internal sealed class DjVoice
             {
                 // Nothing read it: silence
             }
+            finally
+            {
+                fallbackGate?.Release();
+            }
         }
 
         return new DjSpeech(Silence(), "audio/wav", None);
     }
+
+    /// <summary>
+    /// Whether the natural voice, at the speed it showed, would not read <paramref name="chars"/> characters in
+    /// <paramref name="budget"/>.
+    /// </summary>
+    /// <param name="secondsPerChar">Its speed the last time; null when not known. With a short budget an unknown
+    /// speed counts as slow: a request given up on keeps the voice busy and delays the next talks.</param>
+    /// <param name="chars">The length of the text.</param>
+    /// <param name="budget">The time it has.</param>
+    /// <returns>True to skip it.</returns>
+    internal static bool TooSlow(double? secondsPerChar, int chars, TimeSpan budget)
+        => budget < _naturalLimit
+            ? secondsPerChar is not { } known || known * chars > budget.TotalSeconds
+            : secondsPerChar is { } speed && speed * chars > budget.TotalSeconds;
 
     /// <summary>
     /// The natural voice, asked directly (for the test of the panel, which says what failed).
@@ -136,12 +176,14 @@ internal sealed class DjVoice
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        timeout.CancelAfter(_naturalLimit);
+        var started = DateTime.UtcNow;
         var body = new SpeechRequest { Model = options.VoiceModel, Input = text, Voice = options.VoiceName };
         using var response = await client.PostAsJsonAsync(url + "/v1/audio/speech", body, timeout.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var audio = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
         _naturalDownUntil = DateTime.MinValue;
+        _secondsPerChar = (DateTime.UtcNow - started).TotalSeconds / Math.Max(1, text.Length);
         return new DjSpeech(audio, response.Content.Headers.ContentType?.MediaType ?? "audio/mpeg", Natural);
     }
 
