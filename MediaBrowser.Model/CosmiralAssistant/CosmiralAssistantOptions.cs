@@ -13,9 +13,9 @@ public class CosmiralAssistantOptions
     public const string DefaultClaudeModel = "claude-opus-5-5";
 
     /// <summary>
-    /// The default Gemini model.
+    /// The default Gemini model: an alias that follows the current Flash (fixed versions get retired for new keys).
     /// </summary>
-    public const string DefaultGeminiModel = "gemini-2.5-flash";
+    public const string DefaultGeminiModel = "gemini-flash-latest";
 
     /// <summary>
     /// The default ChatGPT model.
