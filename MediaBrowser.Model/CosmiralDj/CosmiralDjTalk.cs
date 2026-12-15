@@ -17,6 +17,12 @@ public class CosmiralDjStatus
     /// Gets or sets how many songs play between two times the DJ talks.
     /// </summary>
     public int SongsPerTalk { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the natural voice reads the talks. It takes a while for each one, so a
+    /// radio starts with a song and the DJ opens it after that song (with Piper it opens it at once).
+    /// </summary>
+    public bool NaturalVoice { get; set; }
 }
 
 /// <summary>

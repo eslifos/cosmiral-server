@@ -38,9 +38,6 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
     private static readonly TimeSpan _pendingFor = TimeSpan.FromMinutes(20);
     private static readonly TimeSpan _waitForAudio = TimeSpan.FromSeconds(75);
 
-    // The first talk of a radio is waited for: a slow natural voice leaves it to Piper
-    private static readonly TimeSpan _introVoice = TimeSpan.FromSeconds(8);
-
     // The model of the DJ is woken when a user with the DJ opens their music, at most this often
     private static readonly TimeSpan _wakeEvery = TimeSpan.FromMinutes(2);
     private DateTime _wokenAt = DateTime.MinValue;
@@ -116,7 +113,7 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
             _ = Task.Run(() => _writer.WakeAsync(options.LlmUrl, options.LlmModel, _closing.Token), _closing.Token);
         }
 
-        return new CosmiralDjStatus { Enabled = enabled, SongsPerTalk = options.SongsPerTalk };
+        return new CosmiralDjStatus { Enabled = enabled, SongsPerTalk = options.SongsPerTalk, NaturalVoice = enabled && _voice.NaturalOn(options) };
     }
 
     /// <inheritdoc />
@@ -324,7 +321,7 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
             }
 
             talk.Text = text ?? DjWriter.Fixed(moment, _random);
-            var speech = await _voice.SpeakAsync(options, talk.Text, token, moment.Intro ? _introVoice : null, _gate).ConfigureAwait(false);
+            var speech = await _voice.SpeakAsync(options, talk.Text, token, _gate).ConfigureAwait(false);
             talk.Voice = speech.Voice;
             talk.Done.TrySetResult(speech);
         }

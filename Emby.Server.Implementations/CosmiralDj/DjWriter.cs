@@ -96,6 +96,12 @@ internal sealed partial class DjWriter
             {
                 parts.Add($"Estilo: {style}");
             }
+
+            // With the natural voice the radio opens with a song, and the DJ greets after it
+            if (moment.Previous is { } opened)
+            {
+                parts.Add($"La radio abrió con: {opened.Written}");
+            }
         }
         else
         {
@@ -173,6 +179,12 @@ internal sealed partial class DjWriter
         {
             var radio = string.IsNullOrWhiteSpace(moment.RadioTitle) ? "tu radio" : moment.RadioTitle;
             var hello = $"{Greeting(moment.Now)}, {moment.Listener}. Soy tu DJ de Cosmiral y esto es {radio}.";
+            if (moment.Previous is { } opened)
+            {
+                var first = $"{hello} Abrimos con {opened.Artist ?? opened.Title}";
+                return next is null ? $"{first}." : $"{first}, y ahora va {song}.";
+            }
+
             return next is null ? hello : $"{hello} Arrancamos con {song}.";
         }
 

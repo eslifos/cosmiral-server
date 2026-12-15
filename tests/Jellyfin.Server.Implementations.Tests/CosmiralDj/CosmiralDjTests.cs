@@ -1,6 +1,7 @@
 using System;
 using System.Text;
 using Emby.Server.Implementations.CosmiralDj;
+using MediaBrowser.Model.CosmiralDj;
 using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.CosmiralDj;
@@ -67,6 +68,12 @@ public class CosmiralDjTests
         var noArtist = DjWriter.Fixed(new DjMoment(true, "Ana", null, null, null, [new DjSong("Pista 4", null, null, null, null)], _night), random);
         Assert.Equal("Buenas noches, Ana. Soy tu DJ de Cosmiral y esto es tu radio. Arrancamos con Pista 4.", noArtist);
         Assert.Equal("Momento: entre canciones | Sigue: Pista 4", DjWriter.Facts(new DjMoment(false, "Ana", null, null, null, [new DjSong("Pista 4", null, null, null, null)], _night)));
+
+        // With the natural voice the radio opens with a song: the greeting comes after it and names it
+        var ojala = new DjSong("Ojalá", "Silvio Rodríguez", null, null, null);
+        var afterFirst = DjWriter.Fixed(new DjMoment(true, "Ana", null, null, ojala, [_eres], _night), random);
+        Assert.Equal("Buenas noches, Ana. Soy tu DJ de Cosmiral y esto es tu radio. Abrimos con Silvio Rodríguez, y ahora va Café Tacvba, Eres.", afterFirst);
+        Assert.Contains("La radio abrió con:", DjWriter.Facts(new DjMoment(true, "Ana", null, null, ojala, [_eres], _night)), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -94,15 +101,10 @@ public class CosmiralDjTests
     }
 
     [Fact]
-    public void TooSlow_LeavesTheFirstTalkToPiperUnlessTheNaturalVoiceIsKnownToBeFast()
+    public void NaturalOn_OnlyWithAnAddress()
     {
-        // Unknown speed: tried between songs, not for the first talk (a request given up on keeps it busy)
-        Assert.False(DjVoice.TooSlow(null, 120, TimeSpan.FromSeconds(120)));
-        Assert.True(DjVoice.TooSlow(null, 120, TimeSpan.FromSeconds(8)));
-        // A CPU: 56 s for 110 characters, about 0.5 s each; 120 characters would take 60 s
-        Assert.True(DjVoice.TooSlow(0.5, 120, TimeSpan.FromSeconds(8)));
-        Assert.False(DjVoice.TooSlow(0.5, 120, TimeSpan.FromSeconds(120)));
-        // A GPU: fast enough for the first talk
-        Assert.False(DjVoice.TooSlow(0.02, 120, TimeSpan.FromSeconds(8)));
+        var voice = new DjVoice(null!);
+        Assert.False(voice.NaturalOn(new CosmiralDjOptions()));
+        Assert.True(voice.NaturalOn(new CosmiralDjOptions { VoiceUrl = "http://voz" }));
     }
 }
