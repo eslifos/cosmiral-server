@@ -47,6 +47,8 @@ public sealed class CosmiralAssistantService : ICosmiralAssistantService, IDispo
     private readonly IImageProcessor _imageProcessor;
     private readonly ILogger<CosmiralAssistantService> _logger;
     private readonly AssistantCatalog _catalog;
+    // Under the two minutes the app waits for an answer
+    private static readonly TimeSpan _answerLimit = TimeSpan.FromSeconds(110);
     private readonly ClaudeAssistantProvider _claude = new();
     private readonly GeminiAssistantProvider _gemini;
     private readonly OpenAiAssistantProvider _openAi;
@@ -167,17 +169,26 @@ public sealed class CosmiralAssistantService : ICosmiralAssistantService, IDispo
 
         var started = DateTime.UtcNow;
         string text;
+        // The app stops waiting at two minutes, and through a proxy the server may not hear it: it stops before
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(_answerLimit);
         try
         {
             text = await Provider(options).RunAsync(
                 new AssistantRequest(Key(options), ModelOf(options), system, turns, AssistantSession.Tools, session.RunAsync),
-                cancellationToken).ConfigureAwait(false);
+                limit.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is CosmiralAssistantException { Code: "Key" or "Model" or "Limit" } or HttpRequestException)
         {
             // Nothing was answered (wrong settings, provider busy or unreachable): the question is not counted
             Refund(user.Id);
             throw;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            Refund(user.Id);
+            _logger.LogWarning("Assistant ({Provider}) took more than {Seconds} s for {User}: stopped", options.Provider, _answerLimit.TotalSeconds, user.Username);
+            throw new CosmiralAssistantException("Provider", "The answer took too long.");
         }
 
         _logger.LogInformation(
