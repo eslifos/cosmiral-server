@@ -41,7 +41,8 @@ public sealed record RadioSong(
 /// <param name="Favorites">The songs marked as liked.</param>
 /// <param name="PlayCounts">How many times each played song was played.</param>
 /// <param name="PlayedLately">The songs played in the last two hours: they do not come back.</param>
-public sealed record RadioListener(IReadOnlySet<Guid> Favorites, IReadOnlyDictionary<Guid, int> PlayCounts, IReadOnlySet<Guid> PlayedLately)
+/// <param name="LastPlayed">When each played song was played last (UTC), if known.</param>
+public sealed record RadioListener(IReadOnlySet<Guid> Favorites, IReadOnlyDictionary<Guid, int> PlayCounts, IReadOnlySet<Guid> PlayedLately, IReadOnlyDictionary<Guid, DateTime>? LastPlayed = null)
 {
     /// <summary>Gets a listener the radio knows nothing about.</summary>
     public static RadioListener Nobody { get; } = new(new HashSet<Guid>(), new Dictionary<Guid, int>(), new HashSet<Guid>());
@@ -50,6 +51,13 @@ public sealed record RadioListener(IReadOnlySet<Guid> Favorites, IReadOnlyDictio
     /// <param name="id">The song.</param>
     /// <returns>The plays.</returns>
     public int Plays(Guid id) => PlayCounts.GetValueOrDefault(id);
+
+    /// <summary>Gets how much a song played lately should wait: a lot if it was today, less as the days go by.</summary>
+    /// <param name="id">The song.</param>
+    /// <param name="now">Now (UTC).</param>
+    /// <returns>From 0 (not played this week) to 3 (played today).</returns>
+    public double Staleness(Guid id, DateTime now)
+        => LastPlayed is not null && LastPlayed.TryGetValue(id, out var at) ? MusicRadio.Staleness(now - at) : 0;
 }
 
 /// <summary>
@@ -352,19 +360,35 @@ public static class MusicRadio
     private static Func<RadioSong, double> LikeAny(List<RadioSong> anchors, Guid? excludeAlbum = null)
         => s => anchors.Count == 0 || s.AlbumId == excludeAlbum ? double.NaN : anchors.Max(a => Similarity(a, s));
 
-    /// <summary>The library: liked and most played songs first, and songs like them.</summary>
+    /// <summary>
+    /// Gets how much a song played some time ago should wait before it comes back in a radio or a mix.
+    /// </summary>
+    /// <param name="since">How long ago it was played.</param>
+    /// <returns>3 the same day, 1.5 within three days, 0.6 within a week, then 0.</returns>
+    public static double Staleness(TimeSpan since)
+        => since < TimeSpan.FromDays(1) ? 3
+            : since < TimeSpan.FromDays(3) ? 1.5
+            : since < TimeSpan.FromDays(7) ? 0.6
+            : 0;
+
+    /// <summary>
+    /// The library, different each time: the style of a different handful of the liked and played songs, the favorites
+    /// a bit ahead, songs of that style never played too, and what was played these days waits.
+    /// </summary>
     private static Func<RadioSong, double> Library(IReadOnlyCollection<RadioSong> all, RadioListener listener, Random random)
     {
         var loved = all
-            .Where(s => listener.Favorites.Contains(s.Id) || listener.Plays(s.Id) >= 3)
+            .Where(s => listener.Favorites.Contains(s.Id) || listener.Plays(s.Id) >= 2)
             .OrderBy(_ => random.Next())
-            .Take(12)
+            .Take(16)
             .ToList();
         var like = LikeAny(loved);
+        var now = DateTime.UtcNow;
         return s =>
         {
-            var own = (listener.Favorites.Contains(s.Id) ? 3 : 0) + Math.Log(1 + listener.Plays(s.Id));
-            return loved.Count == 0 ? own : own + (like(s) / 3);
+            var own = (listener.Favorites.Contains(s.Id) ? 1 : 0) + (Math.Min(Math.Log(1 + listener.Plays(s.Id)), 3) * 0.3);
+            var taste = loved.Count == 0 ? 0 : like(s) / 3;
+            return own + taste + (random.NextDouble() * 1.5) - listener.Staleness(s.Id, now);
         };
     }
 

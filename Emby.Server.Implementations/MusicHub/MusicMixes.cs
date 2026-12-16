@@ -42,8 +42,9 @@ public static class MusicMixes
     /// <param name="addedLately">The songs added to the library in the last 30 days.</param>
     /// <param name="now">Now (UTC).</param>
     /// <param name="random">The randomness (fixed in tests).</param>
+    /// <param name="lastDaily">The songs of the daily mixes before: they rest a day.</param>
     /// <returns>The mixes that have enough songs; the weekly discovery only on Mondays.</returns>
-    public static IReadOnlyList<MusicMix> Build(IReadOnlyCollection<RadioSong> songs, MixListener listener, IReadOnlySet<Guid> addedLately, DateTime now, Random random)
+    public static IReadOnlyList<MusicMix> Build(IReadOnlyCollection<RadioSong> songs, MixListener listener, IReadOnlySet<Guid> addedLately, DateTime now, Random random, IReadOnlySet<Guid>? lastDaily = null)
     {
         var byId = songs.ToDictionary(s => s.Id);
         var played = songs.Where(s => listener.PlayCounts.GetValueOrDefault(s.Id) > 0).ToList();
@@ -53,7 +54,7 @@ public static class MusicMixes
             .ToDictionary(g => g.Key, g => g.Sum(s => listener.PlayCounts[s.Id]), StringComparer.OrdinalIgnoreCase);
 
         var mixes = new List<MusicMix>();
-        mixes.AddRange(Daily(songs, played, listener, artistPlays, now, random));
+        mixes.AddRange(Daily(songs, played, listener, artistPlays, now, random, lastDaily ?? new HashSet<Guid>()));
 
         var onRepeat = played
             .Where(s => listener.LastPlayed.TryGetValue(s.Id, out var at) && now - at <= _onRepeat)
@@ -92,7 +93,8 @@ public static class MusicMixes
         MixListener listener,
         Dictionary<string, int> artistPlays,
         DateTime now,
-        Random random)
+        Random random,
+        IReadOnlySet<Guid> lastDaily)
     {
         var genreOfArtist = played
             .GroupBy(s => s.Artist, StringComparer.OrdinalIgnoreCase)
@@ -113,18 +115,23 @@ public static class MusicMixes
         {
             var artists = group.OrderByDescending(a => a.Value).Select(a => a.Key).ToList();
             var own = new HashSet<string>(artists, StringComparer.OrdinalIgnoreCase);
+            // A different handful of their most played songs each day sets the style
             var anchors = played
                 .Where(s => own.Contains(s.Artist))
                 .OrderByDescending(s => listener.PlayCounts[s.Id])
+                .Take(25)
+                .OrderBy(_ => random.Next())
                 .Take(8)
                 .ToList();
 
-            // Their songs first, then songs like them; a song is in one daily mix only
+            // Mostly their songs, and songs like them; what was in yesterday's mixes or played these days rests, and
+            // chance changes the rest every day. A song is in one daily mix only
             var ranked = songs
                 .Where(s => !used.Contains(s.Id) && !(s.Seconds < MusicRadio.MinSeconds))
-                .Select(s => (Song: s, Score: own.Contains(s.Artist)
-                    ? 10 + Math.Log(1 + listener.PlayCounts.GetValueOrDefault(s.Id)) + random.NextDouble()
-                    : anchors.Max(a => MusicRadio.Similarity(a, s)) + (random.NextDouble() * 0.5)))
+                .Select(s => (Song: s, Score: (own.Contains(s.Artist)
+                        ? 2 + (0.4 * Math.Log(1 + listener.PlayCounts.GetValueOrDefault(s.Id))) + (random.NextDouble() * 2.5)
+                        : (anchors.Max(a => MusicRadio.Similarity(a, s)) / 3) + random.NextDouble())
+                    - Rest(s.Id, listener, now, lastDaily)))
                 .OrderByDescending(c => c.Score);
             var ids = MusicRadio.Pick(ranked, [], MixSize);
             if (ids.Count < MinSongs)
@@ -138,6 +145,11 @@ public static class MusicMixes
             yield return Mix("daily-" + number, MusicMixKind.Daily, number, artists.Take(3).ToList(), ids.Select(id => byId[id]).ToList(), now);
         }
     }
+
+    /// <summary>How much a song waits in today's mixes: it was in yesterday's or it was played these days.</summary>
+    private static double Rest(Guid id, MixListener listener, DateTime now, IReadOnlySet<Guid> lastDaily)
+        => (lastDaily.Contains(id) ? 1.5 : 0)
+            + (listener.LastPlayed.TryGetValue(id, out var at) ? MusicRadio.Staleness(now - at) : 0);
 
     /// <summary>Songs never played, like the favorites and the most played.</summary>
     private static List<RadioSong> Weekly(IReadOnlyCollection<RadioSong> songs, List<RadioSong> played, MixListener listener, Random random)

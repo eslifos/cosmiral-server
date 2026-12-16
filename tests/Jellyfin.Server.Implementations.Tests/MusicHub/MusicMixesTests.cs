@@ -70,6 +70,21 @@ public class MusicMixesTests
     }
 
     [Fact]
+    public void Daily_ChangesFromOneDayToTheNext()
+    {
+        var listener = Listener(lastPlayed: _tuesday.AddDays(-30));
+        var today = MusicMixes.Build(_library, listener, new HashSet<Guid>(), _tuesday, new Random(3))
+            .First(m => m.Kind == MusicMixKind.Daily);
+        var tomorrow = MusicMixes.Build(_library, listener, new HashSet<Guid>(), _tuesday.AddDays(1), new Random(4), today.SongIds.ToHashSet())
+            .First(m => m.Kind == MusicMixKind.Daily);
+
+        // Same artists, but most of yesterday's songs rest and it does not open the same way
+        Assert.Equal(today.Artists, tomorrow.Artists);
+        Assert.True(tomorrow.SongIds.Intersect(today.SongIds).Count() < MusicMixes.MixSize / 2);
+        Assert.NotEqual(today.SongIds.Take(5), tomorrow.SongIds.Take(5));
+    }
+
+    [Fact]
     public void Daily_KeepsTheArtistsApart()
     {
         var byId = _library.ToDictionary(s => s.Id);

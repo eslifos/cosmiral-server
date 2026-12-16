@@ -259,7 +259,11 @@ public sealed class MusicHubService : IMusicHubService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var user = users[i];
-            var mixes = MusicMixes.Build(Liked(songs, user), MixListenerOf(user), addedLately, now, Random.Shared).ToList();
+            // What was in the daily mixes before rests a day, so they change from one day to the next
+            var lastDaily = previous.TryGetValue(user.Id, out var earlier)
+                ? earlier.Where(m => m.Kind == MusicMixKind.Daily).SelectMany(m => m.SongIds).ToHashSet()
+                : [];
+            var mixes = MusicMixes.Build(Liked(songs, user), MixListenerOf(user), addedLately, now, Random.Shared, lastDaily).ToList();
 
             // The weekly discovery is made on Mondays and lasts the week
             if (!mixes.Any(m => m.Kind == MusicMixKind.Weekly)
@@ -574,16 +578,22 @@ public sealed class MusicHubService : IMusicHubService
         var since = DateTime.UtcNow.AddHours(-2);
         var counts = new Dictionary<Guid, int>();
         var lately = new HashSet<Guid>();
+        var last = new Dictionary<Guid, DateTime>();
         foreach (var (itemId, data) in _userDataManager.GetUserDataBatch(played, user))
         {
             counts[itemId] = data.PlayCount;
+            if (data.LastPlayedDate is DateTime at)
+            {
+                last[itemId] = at;
+            }
+
             if (data.LastPlayedDate >= since)
             {
                 lately.Add(itemId);
             }
         }
 
-        return new RadioListener(favorites, counts, lately);
+        return new RadioListener(favorites, counts, lately, last);
     }
 
     /// <summary>

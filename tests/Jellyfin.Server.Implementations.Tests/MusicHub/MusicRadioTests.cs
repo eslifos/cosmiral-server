@@ -131,8 +131,25 @@ public class MusicRadioTests
         var listener = new RadioListener(loved, loved.ToDictionary(id => id, _ => 5), new HashSet<Guid>());
         var songs = Run(Ask(MusicRadioKind.Library), listener);
 
-        Assert.All(songs.Take(3), s => Assert.Contains(s.Id, loved));
+        Assert.Contains(songs.Take(5), s => loved.Contains(s.Id));
         AssertCommonRules(songs);
+    }
+
+    [Fact]
+    public void Library_StartsDifferentEachTime_AndWhatWasPlayedTodayWaits()
+    {
+        var loved = _library.Where(s => s.Seconds > 60).Take(12).Select(s => s.Id).ToHashSet();
+        var listener = new RadioListener(loved, loved.ToDictionary(id => id, _ => 5), new HashSet<Guid>());
+        var starts = Enumerable.Range(0, 6)
+            .Select(seed => string.Join(',', MusicRadio.Next(_library, listener, Ask(MusicRadioKind.Library, limit: 5), new Random(seed))))
+            .ToList();
+        Assert.True(starts.Distinct().Count() >= 5);
+
+        // Every favorite played a few hours ago: the radio opens with them much less
+        var today = new RadioListener(loved, loved.ToDictionary(id => id, _ => 5), new HashSet<Guid>(), loved.ToDictionary(id => id, _ => DateTime.UtcNow.AddHours(-3)));
+        int LovedAtTheStart(RadioListener who) => Enumerable.Range(0, 10)
+            .Sum(seed => MusicRadio.Next(_library, who, Ask(MusicRadioKind.Library, limit: 5), new Random(seed)).Count(loved.Contains));
+        Assert.True(LovedAtTheStart(today) < LovedAtTheStart(listener) / 2);
     }
 
     [Fact]
