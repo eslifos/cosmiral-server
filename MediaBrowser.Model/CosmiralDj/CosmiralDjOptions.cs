@@ -29,9 +29,9 @@ public class CosmiralDjOptions
     public const string DefaultVoiceName = "Ryan";
 
     /// <summary>
-    /// The default address of Piper (next to the server).
+    /// The default address of Piper: none, the one that comes with Cosmiral reads.
     /// </summary>
-    public const string DefaultFallbackUrl = "http://127.0.0.1:5051";
+    public const string DefaultFallbackUrl = "";
 
     /// <summary>
     /// The default voice of Piper.
@@ -55,7 +55,7 @@ public class CosmiralDjOptions
     public string LlmModel { get; set; } = DefaultLlmModel;
 
     /// <summary>
-    /// Gets or sets the address of the natural voice (an OpenAI-style /v1/audio/speech, on a computer with a GPU);
+    /// Gets or sets the address of the natural voice (an OpenAI-style /v1/audio/speech server);
     /// empty uses only Piper.
     /// </summary>
     public string VoiceUrl { get; set; } = string.Empty;
@@ -71,7 +71,8 @@ public class CosmiralDjOptions
     public string VoiceName { get; set; } = DefaultVoiceName;
 
     /// <summary>
-    /// Gets or sets the address of Piper, the voice used when the natural one does not answer.
+    /// Gets or sets the address of a Piper server, the voice used when the natural one does not answer; empty (or when it
+    /// does not answer) reads with the Piper that comes with Cosmiral.
     /// </summary>
     public string FallbackUrl { get; set; } = DefaultFallbackUrl;
 

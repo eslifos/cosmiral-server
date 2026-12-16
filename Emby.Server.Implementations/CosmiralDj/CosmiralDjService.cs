@@ -50,6 +50,7 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
     private readonly ILogger<CosmiralDjService> _logger;
     private readonly DjWriter _writer;
     private readonly DjVoice _voice;
+    private readonly DjSetup _setup;
     private readonly ConcurrentDictionary<string, DjTalkState> _talks = new();
     // The model and the voices are on small machines: one talk at a time, in the order asked
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -78,6 +79,7 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
         // Gemini writes with the key saved in the assistant settings
         _writer = new DjWriter(httpClientFactory, () => _config.GetConfiguration<CosmiralAssistantOptions>(CosmiralAssistantService.ConfigurationKey).GeminiApiKey);
         _voice = new DjVoice(httpClientFactory, logger);
+        _setup = new DjSetup(httpClientFactory, logger);
     }
 
     private CosmiralDjOptions Options => _config.GetConfiguration<CosmiralDjOptions>(ConfigurationKey);
@@ -227,7 +229,25 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
                 result.FallbackError = Reason(ex);
             }
         }
-        else
+
+        // The Piper that comes with Cosmiral: it reads when no other Piper is set or when that one fails
+        result.FallbackBundled = DjVoice.HasBundledPiper(options);
+        if (!result.FallbackOk && DjVoice.BundledPiper() is { } bundled && result.FallbackBundled)
+        {
+            try
+            {
+                var fallback = await DjVoice.BundledAsync(bundled, options, text, cancellationToken).ConfigureAwait(false);
+                speech ??= fallback;
+                result.FallbackOk = true;
+                result.FallbackError = null;
+            }
+            catch (Exception ex) when (DjVoice.Failed(ex, cancellationToken))
+            {
+                _logger.LogWarning("DJ test: the bundled Piper failed: {Reason}", ex.Message);
+                result.FallbackError ??= "Bundled";
+            }
+        }
+        else if (options.FallbackUrl.Length == 0 && !result.FallbackBundled)
         {
             result.FallbackError = "NotSet";
         }
@@ -240,6 +260,19 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
         _logger.LogInformation("DJ test: model {Llm}, natural voice {Voice}, Piper {Fallback}", result.LlmError ?? "ok", result.VoiceError ?? "ok", result.FallbackError ?? "ok");
         return result;
     }
+
+    /// <inheritdoc />
+    public Task<CosmiralDjSetup> DetectAsync(CancellationToken cancellationToken)
+    {
+        var assistant = _config.GetConfiguration<CosmiralAssistantOptions>(CosmiralAssistantService.ConfigurationKey);
+        return _setup.DetectAsync(Options, assistant.GeminiApiKey.Length > 0, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public CosmiralDjDownload StartDownload(CosmiralDjDownloadRequest request) => _setup.StartDownload(request, _closing.Token);
+
+    /// <inheritdoc />
+    public CosmiralDjDownload? GetDownload() => _setup.Download;
 
     /// <inheritdoc />
     public void Dispose()

@@ -1,3 +1,4 @@
+using System;
 using System.ComponentModel.DataAnnotations;
 using System.Threading;
 using System.Threading.Tasks;
@@ -166,4 +167,47 @@ public class CosmiralDjController : BaseJellyfinApiController
 
         return await _dj.TestAsync(user, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Looks for what the DJ uses (Ollama, a natural voice, Piper) and suggests the settings, without saving them.
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <response code="200">What was found.</response>
+    /// <returns>What was found, with the settings suggested.</returns>
+    [HttpPost("Setup/Detect")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public Task<CosmiralDjSetup> DetectSetup(CancellationToken cancellationToken) => _dj.DetectAsync(cancellationToken);
+
+    /// <summary>
+    /// Starts downloading a model into Ollama.
+    /// </summary>
+    /// <param name="request">The Ollama and the model.</param>
+    /// <response code="200">The download started (or one was already going).</response>
+    /// <returns>How the download goes.</returns>
+    [HttpPost("Setup/Download")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public ActionResult<CosmiralDjDownload> StartDownload([FromBody, Required] CosmiralDjDownloadRequest request)
+    {
+        if (!Uri.TryCreate(request.OllamaUrl, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(request.Model))
+        {
+            return BadRequest();
+        }
+
+        return _dj.StartDownload(request);
+    }
+
+    /// <summary>
+    /// Gets how the download of a model into Ollama goes.
+    /// </summary>
+    /// <response code="200">How it goes.</response>
+    /// <response code="204">None was asked for.</response>
+    /// <returns>How it goes.</returns>
+    [HttpGet("Setup/Download")]
+    [Authorize(Policy = Policies.RequiresElevation)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult<CosmiralDjDownload> GetDownload() => _dj.GetDownload() is { } download ? download : NoContent();
 }

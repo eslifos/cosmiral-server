@@ -62,4 +62,25 @@ public interface ICosmiralDjService
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The result.</returns>
     Task<CosmiralDjTestResult> TestAsync(User user, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Looks for what the DJ uses (Ollama, a natural voice, Piper) on this machine and next to it, and suggests the
+    /// settings with what it found (it saves nothing).
+    /// </summary>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>What it found.</returns>
+    Task<CosmiralDjSetup> DetectAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Starts downloading a model into Ollama.
+    /// </summary>
+    /// <param name="request">The Ollama and the model.</param>
+    /// <returns>How the download goes.</returns>
+    CosmiralDjDownload StartDownload(CosmiralDjDownloadRequest request);
+
+    /// <summary>
+    /// Gets how the download of a model goes.
+    /// </summary>
+    /// <returns>How it goes, or null when none was asked for.</returns>
+    CosmiralDjDownload? GetDownload();
 }

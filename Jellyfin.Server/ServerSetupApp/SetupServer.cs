@@ -201,19 +201,30 @@ public sealed class SetupServer : IDisposable
                                         var networkManager = _networkManagerFactory();
 
                                         var startupLogEntries = LogQueue?.ToArray() ?? [];
-                                        await _startupUiRenderer.RenderAsync(
-                                            new Dictionary<string, object>()
+                                        try
+                                        {
+                                            await _startupUiRenderer.RenderAsync(
+                                                new Dictionary<string, object>()
+                                                {
+                                                    { "isInReportingMode", _isUnhealthy },
+                                                    { "currentActivity", CurrentActivity },
+                                                    { "retryValue", retryAfterValue },
+                                                    { "version", version },
+                                                    { "logs", startupLogEntries },
+                                                    { "networkManagerReady", networkManager is not null },
+                                                    { "localNetworkRequest", networkManager is not null && context.Connection.RemoteIpAddress is not null && networkManager.IsInLocalNetwork(context.Connection.RemoteIpAddress) }
+                                                },
+                                                context.Response.BodyWriter.AsStream())
+                                                .ConfigureAwait(false);
+                                        }
+                                        catch (Exception ex) when (ex is NullReferenceException or InvalidOperationException or ArgumentException)
+                                        {
+                                            // The log of the start changes while it is drawn: a plain page, the next try draws it whole
+                                            if (!context.Response.HasStarted)
                                             {
-                                                { "isInReportingMode", _isUnhealthy },
-                                                { "currentActivity", CurrentActivity },
-                                                { "retryValue", retryAfterValue },
-                                                { "version", version },
-                                                { "logs", startupLogEntries },
-                                                { "networkManagerReady", networkManager is not null },
-                                                { "localNetworkRequest", networkManager is not null && context.Connection.RemoteIpAddress is not null && networkManager.IsInLocalNetwork(context.Connection.RemoteIpAddress) }
-                                            },
-                                            context.Response.BodyWriter.AsStream())
-                                            .ConfigureAwait(false);
+                                                await context.Response.WriteAsync("<!DOCTYPE html><meta charset=utf-8><meta http-equiv=refresh content=5><title>Cosmiral</title><p>Cosmiral is still starting. Please wait&hellip;</p>").ConfigureAwait(false);
+                                            }
+                                        }
                                     });
                                 });
                     })

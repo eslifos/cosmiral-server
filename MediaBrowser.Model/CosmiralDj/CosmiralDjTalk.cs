@@ -121,4 +121,10 @@ public class CosmiralDjTestResult
     /// Gets or sets what failed with Piper.
     /// </summary>
     public string? FallbackError { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether this server has the Piper that comes with Cosmiral (it reads when no
+    /// other Piper is set or answers).
+    /// </summary>
+    public bool FallbackBundled { get; set; }
 }
