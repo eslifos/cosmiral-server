@@ -121,4 +121,19 @@ public class DjSetupTests
             Directory.Delete(dir, true);
         }
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task BundledPiper_ReadsAWav()
+    {
+        // Only where Piper is (COSMIRAL_PIPER_DIR, or a package): it reads a talk into a WAV file and deletes it
+        if (DjVoice.BundledPiper() is not { } piper)
+        {
+            return;
+        }
+
+        var speech = await DjVoice.BundledAsync(piper, new CosmiralDjOptions(), "Hola, soy tu DJ.\nAhora suena algo que te va a gustar.", TestContext.Current.CancellationToken);
+        Assert.Equal(DjVoice.Fallback, speech.Voice);
+        Assert.True(speech.Audio.Length > 10_000);
+        Assert.Equal("RIFF", System.Text.Encoding.ASCII.GetString(speech.Audio, 0, 4));
+    }
 }
