@@ -153,6 +153,37 @@ public class MusicRadioTests
     }
 
     [Fact]
+    public void Library_GoesBeyondWhatWasPlayed()
+    {
+        // Played often: the songs of two artists. The radio mostly plays songs never heard, of many artists
+        var played = _library.Where(s => s.Artist is "Artist 1" or "Artist 5" && s.Seconds > 60).Select(s => s.Id).ToHashSet();
+        var listener = new RadioListener(new HashSet<Guid>(), played.ToDictionary(id => id, _ => 6), new HashSet<Guid>());
+        var songs = Run(Ask(MusicRadioKind.Library), listener);
+
+        Assert.Equal(20, songs.Count);
+        Assert.InRange(songs.Count(s => played.Contains(s.Id)), 1, 8);
+        Assert.True(songs.Select(s => s.Artist).Distinct().Count() >= 8);
+        AssertCommonRules(songs);
+    }
+
+    [Fact]
+    public void Library_ArtistsHeardTodayWait()
+    {
+        var now = DateTime.UtcNow;
+        var today = _library.Where(s => s.Artist == "Artist 3").Take(3).ToDictionary(s => s.Id, _ => now.AddHours(-1));
+        var listener = new RadioListener(new HashSet<Guid>(), today.ToDictionary(t => t.Key, _ => 1), new HashSet<Guid>(), today);
+
+        var tired = MusicRadio.TiredArtists(_library, listener, now);
+        Assert.Equal(0.85, tired["Artist 3"], 2);
+        Assert.False(tired.ContainsKey("Artist 4"));
+
+        int Heard(RadioListener who) => Enumerable.Range(0, 30)
+            .Sum(seed => MusicRadio.Next(_library, who, Ask(MusicRadioKind.Library, limit: 5), new Random(seed)).Count(id => _library.First(s => s.Id.Equals(id)).Artist == "Artist 3"));
+        var fresh = new RadioListener(new HashSet<Guid>(), today.ToDictionary(t => t.Key, _ => 1), new HashSet<Guid>());
+        Assert.True(Heard(listener) < Heard(fresh), $"{Heard(listener)} vs {Heard(fresh)}");
+    }
+
+    [Fact]
     public void DeepCuts_LittlePlayedSongsOfLikedArtists()
     {
         var liked = _library.Where(s => s.Artist == "Artist 4" && s.Seconds > 60).Take(2).ToList();

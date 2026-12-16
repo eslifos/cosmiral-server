@@ -85,6 +85,12 @@ public static class MusicRadio
     // The songs closest to each step of an adventure among which the one that follows is chosen
     private const int AdventureNearest = 60;
 
+    // The radio of the library: liked songs (each of a different artist) that set the taste, the songs that sound like
+    // them it draws from, and how many of each artist among those
+    private const int LibraryAnchors = 16;
+    private const int LibraryCircle = 600;
+    private const int LibraryPerArtist = 3;
+
     /// <summary>
     /// Gets the next songs of a radio.
     /// </summary>
@@ -111,6 +117,7 @@ public static class MusicRadio
             MusicRadioKind.Adventure => Adventure(playable, seed, request.TargetId is { } t ? byId.GetValueOrDefault(t) : null, recent, request.Limit),
             MusicRadioKind.TimeTravel => TimeTravel(playable, request.Decade, recent, request.Limit, random),
             MusicRadioKind.Artist => Artist(songs, playable, listener, request, seedArtist, recent, random),
+            MusicRadioKind.Library => Library(songs, playable, listener, request, recent, random),
             _ => Pick(Ranked(playable, songs, listener, request, seed, random), recent, request.Limit)
         };
     }
@@ -335,7 +342,6 @@ public static class MusicRadio
         {
             MusicRadioKind.Track when seed is not null => s => Similarity(seed, s),
             MusicRadioKind.Album when request.SeedId is { } albumId => LikeAny(all.Where(s => s.AlbumId == albumId).Take(6).ToList(), excludeAlbum: albumId),
-            MusicRadioKind.Library => Library(all, listener, random),
             MusicRadioKind.DeepCuts => DeepCuts(all, listener),
             MusicRadioKind.Mood when !string.IsNullOrEmpty(request.Mood) => s => string.Equals(s.Mood, request.Mood, StringComparison.OrdinalIgnoreCase) ? 1 : double.NaN,
             MusicRadioKind.Genre when !string.IsNullOrEmpty(request.Genre) => s => s.Genres.Any(g => g.Contains(request.Genre, StringComparison.OrdinalIgnoreCase)) ? 1 : double.NaN,
@@ -372,24 +378,112 @@ public static class MusicRadio
             : 0;
 
     /// <summary>
-    /// The library, different each time: the style of a different handful of the liked and played songs, the favorites
-    /// a bit ahead, songs of that style never played too, and what was played these days waits.
+    /// The whole library, different each time: the style of a handful of the liked songs, each of a different artist,
+    /// opens a wide circle of the songs that sound like them (a few of each artist), drawn by lot, three known songs of
+    /// every ten and the rest never played. The artists heard these days wait, and <see cref="Pick"/> keeps the ambiance.
+    /// Before, the best scores always won and the songs already played scored more: the radio went round the same few
+    /// artists.
     /// </summary>
-    private static Func<RadioSong, double> Library(IReadOnlyCollection<RadioSong> all, RadioListener listener, Random random)
+    private static List<Guid> Library(IReadOnlyCollection<RadioSong> all, List<RadioSong> playable, RadioListener listener, MusicRadioRequest request, List<RadioSong> recent, Random random)
     {
-        var loved = all
+        var now = DateTime.UtcNow;
+        var anchors = all
             .Where(s => listener.Favorites.Contains(s.Id) || listener.Plays(s.Id) >= 2)
             .OrderBy(_ => random.Next())
-            .Take(16)
+            .DistinctBy(s => s.Artist, StringComparer.OrdinalIgnoreCase)
+            .Take(LibraryAnchors)
             .ToList();
-        var like = LikeAny(loved);
-        var now = DateTime.UtcNow;
-        return s =>
+        if (anchors.Count == 0)
         {
-            var own = (listener.Favorites.Contains(s.Id) ? 1 : 0) + (Math.Min(Math.Log(1 + listener.Plays(s.Id)), 3) * 0.3);
-            var taste = loved.Count == 0 ? 0 : like(s) / 3;
-            return own + taste + (random.NextDouble() * 1.5) - listener.Staleness(s.Id, now);
-        };
+            // Nothing liked yet: any song, by lot
+            anchors = all.OrderBy(_ => random.Next()).Take(LibraryAnchors).ToList();
+        }
+
+        var tired = TiredArtists(all, listener, now);
+        var (_, bonus) = Personality(request.Dj, null);
+
+        // The circle: the songs closest to the taste (with what the DJ prefers), a few of each artist
+        var circle = playable
+            .Select(s => (Song: s, Taste: (anchors.Max(a => Similarity(a, s)) / 3) + bonus(s, listener)))
+            .OrderByDescending(c => c.Taste)
+            .GroupBy(c => c.Song.Artist, StringComparer.OrdinalIgnoreCase)
+            .SelectMany(g => g.Take(LibraryPerArtist))
+            .OrderByDescending(c => c.Taste)
+            .Take(LibraryCircle)
+            .ToList();
+        if (circle.Count == 0)
+        {
+            return [];
+        }
+
+        // By lot, weighted: closer to the taste, likelier; an artist heard these days, much less; a song played these
+        // days, less still (Efraimidis–Spirakis: each takes random^(1/weight), the highest first)
+        var low = circle.Min(c => c.Taste);
+        var high = circle.Max(c => c.Taste);
+        double Weight((RadioSong Song, double Taste) c)
+        {
+            var closeness = high > low ? (c.Taste - low) / (high - low) : 1;
+            var weight = 0.25 + closeness;
+            if (tired.TryGetValue(c.Song.Artist, out var tiredness))
+            {
+                weight *= 1 - tiredness;
+            }
+
+            return weight / (1 + listener.Staleness(c.Song.Id, now));
+        }
+
+        var drawn = circle
+            .Select(c => (c.Song, Key: Math.Pow(random.NextDouble(), 1 / Math.Max(Weight(c), 0.01))))
+            .OrderByDescending(c => c.Key)
+            .Select(c => c.Song)
+            .ToList();
+        // A song played today does not take the place of a known one: it goes last, for when nothing else is left
+        bool Today(RadioSong s) => listener.Staleness(s.Id, now) >= Staleness(TimeSpan.Zero);
+        bool Known(RadioSong s) => listener.Plays(s.Id) > 0 || listener.Favorites.Contains(s.Id);
+        var known = new Queue<RadioSong>(drawn.Where(s => Known(s) && !Today(s)));
+        var fresh = new Queue<RadioSong>(drawn.Where(s => !Known(s)));
+        var last = drawn.Where(s => Known(s) && Today(s));
+
+        // Three known songs of every ten; Pick then chooses within a window of them by the ambiance, so the order
+        // only says which come first, not which one plays next (the score is the same for all)
+        var ordered = new List<(RadioSong Song, double Score)>(drawn.Count);
+        for (var i = 0; known.Count > 0 || fresh.Count > 0; i++)
+        {
+            var wantKnown = i % 10 is 0 or 4 or 7;
+            var from = (wantKnown && known.Count > 0) || fresh.Count == 0 ? known : fresh;
+            ordered.Add((from.Dequeue(), 0));
+        }
+
+        ordered.AddRange(last.Select(s => (s, 0.0)));
+        return Pick(ordered, recent, request.Limit);
+    }
+
+    /// <summary>
+    /// The artists heard these days, and how much they wait (0–0.85): those of many songs played today, the most.
+    /// </summary>
+    /// <param name="all">Every song.</param>
+    /// <param name="listener">The listener.</param>
+    /// <param name="now">Now (UTC).</param>
+    /// <returns>For each artist heard, how much less likely it is.</returns>
+    internal static Dictionary<string, double> TiredArtists(IReadOnlyCollection<RadioSong> all, RadioListener listener, DateTime now)
+    {
+        var heard = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        if (listener.LastPlayed is null || listener.LastPlayed.Count == 0)
+        {
+            return heard;
+        }
+
+        foreach (var song in all)
+        {
+            var staleness = listener.Staleness(song.Id, now);
+            if (staleness > 0 && song.Artist.Length > 0)
+            {
+                heard[song.Artist] = heard.GetValueOrDefault(song.Artist) + staleness;
+            }
+        }
+
+        // Played today once: 3 → 0.5; three songs today or more: 0.85
+        return heard.ToDictionary(h => h.Key, h => Math.Min(0.85, h.Value / 6), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Songs played 0–2 times by the artists the listener likes.</summary>
