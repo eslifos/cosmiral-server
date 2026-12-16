@@ -224,7 +224,20 @@ public sealed class MusicHubService : IMusicHubService
         // Some songs may be hidden for this user (another library, parental control): ask for more than needed
         var asked = request.Kind == MusicRadioKind.Adventure ? request : request with { Limit = request.Limit * 2 };
         var ids = MusicRadio.Next(songs, ListenerOf(user), asked, Random.Shared, seedArtist);
-        return Visible(user, ids, null, request.Limit);
+        var picked = Visible(user, ids, null, ids.Count);
+
+        // The same song in two editions of an album (or in an album and a compilation) are two files: it plays once
+        var queued = request.ExcludeIds.Select(_libraryManager.GetItemById).OfType<BaseItem>().Select(SongKey);
+        return MusicRadio.OncePerSong(picked, SongKey, queued).Take(request.Limit).ToList();
+    }
+
+    /// <summary>What makes two files the same song for a radio: its main artist and its name.</summary>
+    private static string SongKey(BaseItem item)
+    {
+        // The artist of the song, not of the album (a compilation is "Various artists")
+        var artist = item is IHasArtist { Artists.Count: > 0 } s ? s.Artists[0]
+            : item is IHasAlbumArtist { AlbumArtists.Count: > 0 } a ? a.AlbumArtists[0] : string.Empty;
+        return MusicRadio.SongKey(artist, item.Name);
     }
 
     /// <inheritdoc />

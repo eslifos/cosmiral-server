@@ -108,6 +108,65 @@ public static class MusicRadio
     }
 
     /// <summary>
+    /// What makes two files the same song: the artist and the name, without case, accents or extra spaces.
+    /// </summary>
+    /// <param name="artist">The main artist.</param>
+    /// <param name="name">The name of the song.</param>
+    /// <returns>The key.</returns>
+    public static string SongKey(string? artist, string? name)
+        => Plain(artist) + "|" + Plain(name);
+
+    /// <summary>
+    /// Keeps each song once: the first of its files, and none of the songs already queued.
+    /// </summary>
+    /// <typeparam name="T">The kind of song.</typeparam>
+    /// <param name="songs">The songs, in order.</param>
+    /// <param name="keyOf">The key of a song (<see cref="SongKey"/>).</param>
+    /// <param name="queued">The keys of the songs already in the queue.</param>
+    /// <returns>The songs, in order, each one once.</returns>
+    public static IEnumerable<T> OncePerSong<T>(IEnumerable<T> songs, Func<T, string> keyOf, IEnumerable<string> queued)
+    {
+        var seen = new HashSet<string>(queued, StringComparer.Ordinal);
+        foreach (var song in songs)
+        {
+            if (seen.Add(keyOf(song)))
+            {
+                yield return song;
+            }
+        }
+    }
+
+    private static string Plain(string? text)
+    {
+        var folded = (text ?? string.Empty).Normalize(System.Text.NormalizationForm.FormD);
+        var plain = new System.Text.StringBuilder(folded.Length);
+        var space = false;
+        foreach (var c in folded)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.NonSpacingMark)
+            {
+                continue;
+            }
+
+            if (char.IsWhiteSpace(c))
+            {
+                space = plain.Length > 0;
+                continue;
+            }
+
+            if (space)
+            {
+                plain.Append(' ');
+                space = false;
+            }
+
+            plain.Append(char.ToLowerInvariant(c));
+        }
+
+        return plain.ToString();
+    }
+
+    /// <summary>
     /// How alike two songs are: genres, artist, era, mood and, when both were analyzed, tempo, key and character.
     /// </summary>
     /// <param name="a">A song.</param>

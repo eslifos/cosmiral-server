@@ -203,4 +203,20 @@ public class MusicRadioTests
     [InlineData("", "8A", false)]
     public void KeysMatch(string a, string b, bool expected)
         => Assert.Equal(expected, MusicRadio.KeysMatch(a, b));
+
+    [Fact]
+    public void OncePerSong_DropsOtherEditionsAndQueuedSongs()
+    {
+        // #333 and its deluxe edition carry the same songs; the queue already has "Vete"
+        var songs = new[]
+        {
+            ("Paty Cantú", "#Natural"), ("Paty Cantú", "Miento"), ("Paty Cantu", "#natural "),
+            ("Paty Cantú", "Vete"), ("Paty Cantú", "Miento (Remix)"), ("Otra", "Miento")
+        };
+        var queued = new[] { MusicRadio.SongKey("Paty Cantú", "Vete") };
+
+        var kept = MusicRadio.OncePerSong(songs, s => MusicRadio.SongKey(s.Item1, s.Item2), queued).Select(s => s.Item2).ToList();
+
+        Assert.Equal(["#Natural", "Miento", "Miento (Remix)", "Miento"], kept);
+    }
 }
