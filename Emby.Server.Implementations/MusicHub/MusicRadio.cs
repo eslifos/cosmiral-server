@@ -19,6 +19,7 @@ namespace Emby.Server.Implementations.MusicHub;
 /// <param name="Mood">Its mood.</param>
 /// <param name="Seconds">How long it is, if known.</param>
 /// <param name="Sound">What the audio analysis measured (tempo, key…), if it was analyzed.</param>
+/// <param name="Heard">How it sounds to the model that listened to it (its place in the map, voice, language), if known.</param>
 public sealed record RadioSong(
     Guid Id,
     Guid AlbumId,
@@ -29,7 +30,8 @@ public sealed record RadioSong(
     double Positivity,
     string Mood,
     double? Seconds,
-    MusicAudioFeatures? Sound)
+    MusicAudioFeatures? Sound,
+    MusicSound? Heard = null)
 {
     /// <summary>Gets the main artist.</summary>
     public string Artist => Artists.Count > 0 ? Artists[0] : string.Empty;
@@ -194,7 +196,35 @@ public static class MusicRadio
         var sameArtist = Shared(a.Artists, b.Artists) > 0 ? 1 : 0;
         var era = a.Year.HasValue && b.Year.HasValue ? Math.Max(0, 1 - (Math.Abs(a.Year.Value - b.Year.Value) / 15.0)) : 0;
         var sound = a.Sound is not null && b.Sound is not null ? SoundSimilarity(a.Sound, b.Sound) : 0;
-        return (genres * 3) + (sameArtist * 1.2) + (era * 0.6) + ((1 - Distance(a.Energy, a.Positivity, b.Energy, b.Positivity)) * 2) + sound;
+        var mood = 1 - Distance(a.Energy, a.Positivity, b.Energy, b.Positivity);
+        if (a.Heard is not { } heardA || b.Heard is not { } heardB)
+        {
+            return (genres * 3) + (sameArtist * 1.2) + (era * 0.6) + (mood * 2) + sound;
+        }
+
+        // Both were listened to by the model: how they sound weighs most, the tags of genre (often only "Pop") less
+        return (genres * 1.2) + (sameArtist * 1.2) + (era * 0.6) + mood + (sound * 0.6) + Heard(heardA, heardB);
+    }
+
+    /// <summary>
+    /// How alike two songs sound to the model that listened to them: close in the map, the same styles, both sung (or
+    /// both instrumental) in the same language and of a similar mood. From about -1.5 to 7.
+    /// </summary>
+    /// <param name="a">A song.</param>
+    /// <param name="b">Another song.</param>
+    /// <returns>The higher, the more alike.</returns>
+    public static double Heard(MusicSound a, MusicSound b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+
+        // Below 0.3 the map says nothing (songs of different worlds); from there up, closer is much more alike
+        var close = Math.Max(0, (a.Closeness(b) - 0.3) / 0.7);
+        var styles = a.Styles.Count == 0 ? 0 : (double)Shared(a.Styles, b.Styles) / a.Styles.Count;
+        var voice = Math.Abs(a.Voice - b.Voice) > 0.6 ? -0.6 : 0;
+        var language = a.OtherLanguage(b) ? -0.8 : a.Language is not null && a.Language == b.Language ? 0.4 : 0;
+        var mood = 1 - ((Math.Abs(a.Party - b.Party) + Math.Abs(a.Relaxed - b.Relaxed) + Math.Abs(a.Happy - b.Happy) + Math.Abs(a.Sad - b.Sad) + Math.Abs(a.Aggressive - b.Aggressive)) / 5);
+        return (close * 4.5) + styles + voice + language + mood;
     }
 
     /// <summary>
@@ -237,8 +267,17 @@ public static class MusicRadio
         var jump = Math.Max(Math.Abs(a.Energy - b.Energy), Math.Abs(a.Acoustic - b.Acoustic));
         var leap = jump > 0.4 ? (jump - 0.4) * 1.5 : 0;
         var key = KeysMatch(a.Camelot, b.Camelot) ? 1 : 0;
-        var fit = (character * 0.5) + (tempo * 0.2) + (key * 0.1) + (genres * 0.2) - leap;
-        return Math.Clamp(fit, 0, 1);
+        if (from.Heard is not { } heardA || to.Heard is not { } heardB)
+        {
+            return Math.Clamp((character * 0.5) + (tempo * 0.2) + (key * 0.1) + (genres * 0.2) - leap, 0, 1);
+        }
+
+        // Listened to by the model: the place in the map replaces the tags of genre, and a change of language or from a
+        // sung song to an instrumental one (or back) is felt
+        var close = Math.Max(0, (heardA.Closeness(heardB) - 0.3) / 0.7);
+        var change = (heardA.OtherLanguage(heardB) ? 0.1 : 0) + (Math.Abs(heardA.Voice - heardB.Voice) > 0.6 ? 0.1 : 0);
+        var heard = (character * 0.35) + (tempo * 0.15) + (key * 0.1) + (genres * 0.05) + (close * 0.35) - leap - change;
+        return Math.Clamp(heard, 0, 1);
     }
 
     /// <summary>

@@ -88,6 +88,7 @@ public sealed class MusicHubService : IMusicHubService
     private Dictionary<Guid, List<MusicMix>>? _mixes;
     private Dictionary<Guid, List<MusicSmartList>>? _smartLists;
     private (DateTime At, Dictionary<Guid, DateTime> Added)? _added;
+    private readonly MusicSoundMap _sounds;
     private RadioCache? _radioSongs;
     private Dictionary<Guid, Track>? _tracks;
 
@@ -110,6 +111,7 @@ public sealed class MusicHubService : IMusicHubService
         _paths = paths;
         _audio = audio;
         _logger = logger;
+        _sounds = new MusicSoundMap(Path.Combine(paths.DataPath, "music-sound.json"), logger);
     }
 
     private string StorePath => Path.Combine(_paths.DataPath, "music-analysis.json");
@@ -483,7 +485,21 @@ public sealed class MusicHubService : IMusicHubService
 
     /// <inheritdoc />
     public MusicAnalysis? GetAnalysis(Guid itemId)
-        => Tracks().TryGetValue(itemId, out var t) ? new MusicAnalysis(t.Energy, t.Positivity, t.Mood, t.Genres, t.Year, _audio.Get(itemId)) : null;
+    {
+        if (!Tracks().TryGetValue(itemId, out var t))
+        {
+            return null;
+        }
+
+        // The mix of the DJ starts where the outro starts, or else on a bar: at a change of phrase, not in the middle of one
+        var audio = _audio.Get(itemId);
+        if (audio is not null && _sounds.Songs().TryGetValue(itemId, out var heard))
+        {
+            audio = audio with { MixOutSeconds = heard.MixOutAt(audio.MixOutSeconds) };
+        }
+
+        return new MusicAnalysis(t.Energy, t.Positivity, t.Mood, t.Genres, t.Year, audio);
+    }
 
     /// <inheritdoc />
     public string? FindVideo(Audio song)
@@ -681,14 +697,15 @@ public sealed class MusicHubService : IMusicHubService
     private List<RadioSong> RadioSongs()
     {
         var tracks = Tracks();
+        var sounds = _sounds.Songs();
         var cached = Volatile.Read(ref _radioSongs);
-        if (cached is not null && ReferenceEquals(cached.Source, tracks))
+        if (cached is not null && ReferenceEquals(cached.Source, tracks) && ReferenceEquals(cached.Sounds, sounds))
         {
             return cached.Songs;
         }
 
-        var songs = tracks.Values.Select(ToRadio).ToList();
-        Volatile.Write(ref _radioSongs, new RadioCache(tracks, songs));
+        var songs = tracks.Values.Select(t => ToRadio(t, sounds)).ToList();
+        Volatile.Write(ref _radioSongs, new RadioCache(tracks, sounds, songs));
         return songs;
     }
 
@@ -824,7 +841,10 @@ public sealed class MusicHubService : IMusicHubService
     }
 
     private RadioSong ToRadio(Track t)
-        => new(t.Id, t.AlbumId, t.Artists, t.Genres, t.Year, t.Energy, t.Positivity, t.Mood, t.Seconds, _audio.Get(t.Id));
+        => ToRadio(t, _sounds.Songs());
+
+    private RadioSong ToRadio(Track t, IReadOnlyDictionary<Guid, MusicSound> sounds)
+        => new(t.Id, t.AlbumId, t.Artists, t.Genres, t.Year, t.Energy, t.Positivity, t.Mood, t.Seconds, _audio.Get(t.Id), sounds.GetValueOrDefault(t.Id));
 
     private (string[] Videos, string[] Songs) FilesIn(string folder)
     {
@@ -923,5 +943,5 @@ public sealed class MusicHubService : IMusicHubService
 
     private sealed record Store(int Version, List<Track> Tracks);
 
-    private sealed record RadioCache(Dictionary<Guid, Track> Source, List<RadioSong> Songs);
+    private sealed record RadioCache(Dictionary<Guid, Track> Source, IReadOnlyDictionary<Guid, MusicSound> Sounds, List<RadioSong> Songs);
 }
