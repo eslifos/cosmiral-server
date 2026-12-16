@@ -327,6 +327,14 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
             var speech = await _voice.SpeakAsync(options, talk.Text, token, _gate).ConfigureAwait(false);
             talk.Voice = speech.Voice;
             talk.Done.TrySetResult(speech);
+
+            // What it was told and what it said: to check that it matches the queue when a listener says it does not
+            _logger.LogInformation(
+                "DJ talk ({Writer}, voice {Voice}): {Facts} => {Text}",
+                text is null ? "fixed" : "model",
+                speech.Voice,
+                DjWriter.Facts(moment),
+                talk.Text);
         }
         catch (OperationCanceledException)
         {

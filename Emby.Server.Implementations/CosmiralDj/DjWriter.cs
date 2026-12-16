@@ -334,14 +334,27 @@ internal sealed partial class DjWriter
         };
 
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(GeminiModel(model))}:generateContent";
-        using var message = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
-        message.Headers.Add("x-goog-api-key", key.Trim());
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        using var response = await _httpClientFactory.CreateClient(MediaBrowser.Common.Net.NamedClient.Default).SendAsync(message, timeout.Token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        var client = _httpClientFactory.CreateClient(MediaBrowser.Common.Net.NamedClient.Default);
+        string json;
+        for (var attempt = 1; ; attempt++)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
+            message.Headers.Add("x-goog-api-key", key.Trim());
+            using var response = await client.SendAsync(message, timeout.Token).ConfigureAwait(false);
+            // "High demand" (503) comes and goes in seconds: two more tries before the fixed sentence
+            if (response.StatusCode == HttpStatusCode.ServiceUnavailable && attempt < 3)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1.5 * attempt), timeout.Token).ConfigureAwait(false);
+                continue;
+            }
 
-        var json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            break;
+        }
+
         var parts = JsonNode.Parse(json)?["candidates"]?[0]?["content"]?["parts"]?.AsArray();
         if (parts is null)
         {
