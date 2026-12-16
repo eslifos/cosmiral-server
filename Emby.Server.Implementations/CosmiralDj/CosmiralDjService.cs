@@ -14,6 +14,8 @@ using MediaBrowser.Controller.CosmiralDj;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Audio;
 using MediaBrowser.Controller.Library;
+using Emby.Server.Implementations.CosmiralAssistant;
+using MediaBrowser.Model.CosmiralAssistant;
 using MediaBrowser.Model.CosmiralDj;
 using MediaBrowser.Model.Entities;
 using Microsoft.Extensions.Logging;
@@ -22,7 +24,7 @@ namespace Emby.Server.Implementations.CosmiralDj;
 
 /// <summary>
 /// The DJ that talks between the songs of a radio. The app asks for a talk when it puts it in the queue; it is
-/// written (Ollama) and read (natural voice or Piper) in the background, one at a time, while the songs before it play.
+/// written (Ollama or Gemini) and read (natural voice or Piper) in the background, one at a time, while the songs before it play.
 /// </summary>
 public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
 {
@@ -73,7 +75,8 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
         _libraryManager = libraryManager;
         _userDataManager = userDataManager;
         _logger = logger;
-        _writer = new DjWriter(httpClientFactory);
+        // Gemini writes with the key saved in the assistant settings
+        _writer = new DjWriter(httpClientFactory, () => _config.GetConfiguration<CosmiralAssistantOptions>(CosmiralAssistantService.ConfigurationKey).GeminiApiKey);
         _voice = new DjVoice(httpClientFactory);
     }
 

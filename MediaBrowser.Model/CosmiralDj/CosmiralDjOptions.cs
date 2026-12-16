@@ -44,12 +44,13 @@ public class CosmiralDjOptions
     public Guid[] EnabledUserIds { get; set; } = [];
 
     /// <summary>
-    /// Gets or sets the address of Ollama, which writes what the DJ says; empty uses only the fixed sentences.
+    /// Gets or sets the address of Ollama, which writes what the DJ says; "gemini" writes with Gemini and the key of the
+    /// assistant; empty uses only the fixed sentences.
     /// </summary>
     public string LlmUrl { get; set; } = DefaultLlmUrl;
 
     /// <summary>
-    /// Gets or sets the model of Ollama.
+    /// Gets or sets the model of Ollama, or of Gemini (the assistant's default Gemini model when it is not a Gemini name).
     /// </summary>
     public string LlmModel { get; set; } = DefaultLlmModel;
 

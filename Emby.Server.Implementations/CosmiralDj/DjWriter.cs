@@ -7,10 +7,12 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using MediaBrowser.Model.CosmiralAssistant;
 
 namespace Emby.Server.Implementations.CosmiralDj;
 
@@ -48,11 +50,16 @@ internal sealed record DjSong(string Title, string? Artist, string? Album, int? 
 internal sealed record DjMoment(bool Intro, string Listener, string? RadioTitle, string? Personality, DjSong? Previous, IReadOnlyList<DjSong> Next, DateTime Now);
 
 /// <summary>
-/// Writes what the DJ says: a small local model (Ollama) with real data of the songs, and fixed sentences when it is
-/// not there or writes something unusable.
+/// Writes what the DJ says: a small local model (Ollama) or Gemini with real data of the songs, and fixed sentences
+/// when it is not there or writes something unusable.
 /// </summary>
 internal sealed partial class DjWriter
 {
+    /// <summary>
+    /// What goes in the address of the model to write with Gemini (with the key of the assistant) instead of Ollama.
+    /// </summary>
+    internal const string Gemini = "gemini";
+
     private const int MaxLength = 240;
 
     private const string Instructions = """
@@ -73,11 +80,29 @@ internal sealed partial class DjWriter
     private static readonly JsonSerializerOptions _json = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly Func<string> _geminiKey;
 
-    public DjWriter(IHttpClientFactory httpClientFactory)
+    public DjWriter(IHttpClientFactory httpClientFactory, Func<string> geminiKey)
     {
         _httpClientFactory = httpClientFactory;
+        _geminiKey = geminiKey;
     }
+
+    /// <summary>
+    /// Whether the address of the model means Gemini.
+    /// </summary>
+    /// <param name="url">The address of the model.</param>
+    /// <returns>Whether it is Gemini.</returns>
+    internal static bool IsGemini(string url) => string.Equals(url.Trim(), Gemini, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The Gemini model to ask: the one written, or the assistant's default when it is not a Gemini name (the Ollama
+    /// model left from before).
+    /// </summary>
+    /// <param name="model">The model written in the settings.</param>
+    /// <returns>The model.</returns>
+    internal static string GeminiModel(string model)
+        => model.Trim().StartsWith(Gemini, StringComparison.OrdinalIgnoreCase) ? model.Trim() : CosmiralAssistantOptions.DefaultGeminiModel;
 
     /// <summary>
     /// The facts of a moment, one line, as the model reads them.
@@ -219,6 +244,12 @@ internal sealed partial class DjWriter
     /// <returns>A task.</returns>
     public async Task WakeAsync(string url, string model, CancellationToken cancellationToken)
     {
+        // Gemini is always awake
+        if (IsGemini(url))
+        {
+            return;
+        }
+
         try
         {
             var client = _httpClientFactory.CreateClient(MediaBrowser.Common.Net.NamedClient.Default);
@@ -240,9 +271,14 @@ internal sealed partial class DjWriter
     /// <param name="moment">The moment.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The text, or null when the model wrote nothing usable.</returns>
-    /// <exception cref="HttpRequestException">Ollama did not answer.</exception>
+    /// <exception cref="HttpRequestException">Ollama or Gemini did not answer.</exception>
     public async Task<string?> WriteAsync(string url, string model, DjMoment moment, CancellationToken cancellationToken)
     {
+        if (IsGemini(url))
+        {
+            return await WriteWithGeminiAsync(model, moment, cancellationToken).ConfigureAwait(false);
+        }
+
         var body = new OllamaRequest
         {
             Model = model,
@@ -269,6 +305,59 @@ internal sealed partial class DjWriter
 
         response.EnsureSuccessStatusCode();
         return Clean((await response.Content.ReadFromJsonAsync<OllamaResponse>(timeout.Token).ConfigureAwait(false))?.Response);
+    }
+
+    private async Task<string?> WriteWithGeminiAsync(string model, DjMoment moment, CancellationToken cancellationToken)
+    {
+        var key = _geminiKey();
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            // Read as "401" in the log and in the test of the settings: the assistant has no Gemini key
+            throw new HttpRequestException("No Gemini key in the assistant settings", null, HttpStatusCode.Unauthorized);
+        }
+
+        var body = new JsonObject
+        {
+            ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = Instructions }) },
+            ["contents"] = new JsonArray(new JsonObject
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(new JsonObject { ["text"] = $"Ficha: {Facts(moment)}\nDJ:" })
+            }),
+            // Room for models that think before answering; Clean keeps only the first paragraph
+            ["generationConfig"] = new JsonObject
+            {
+                ["temperature"] = 0.7,
+                ["maxOutputTokens"] = 1024,
+                ["stopSequences"] = new JsonArray("\nFicha")
+            }
+        };
+
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(GeminiModel(model))}:generateContent";
+        using var message = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
+        message.Headers.Add("x-goog-api-key", key.Trim());
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        using var response = await _httpClientFactory.CreateClient(MediaBrowser.Common.Net.NamedClient.Default).SendAsync(message, timeout.Token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+
+        var json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+        var parts = JsonNode.Parse(json)?["candidates"]?[0]?["content"]?["parts"]?.AsArray();
+        if (parts is null)
+        {
+            return null;
+        }
+
+        var text = new StringBuilder();
+        foreach (var part in parts)
+        {
+            if (part?["text"] is { } written && part["thought"]?.GetValue<bool>() != true)
+            {
+                text.Append(written.GetValue<string>());
+            }
+        }
+
+        return Clean(text.ToString());
     }
 
     private static string Song(DjSong song)

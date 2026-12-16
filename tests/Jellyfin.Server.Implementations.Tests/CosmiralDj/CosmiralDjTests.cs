@@ -28,6 +28,21 @@ public class CosmiralDjTests
     public void Clean_RejectsUnusableText(string? written)
         => Assert.Null(DjWriter.Clean(written));
 
+    [Theory]
+    [InlineData("gemini", true)]
+    [InlineData(" Gemini ", true)]
+    [InlineData("http://127.0.0.1:11434", false)]
+    [InlineData("", false)]
+    public void IsGemini_OnlyTheWordGemini(string url, bool expected)
+        => Assert.Equal(expected, DjWriter.IsGemini(url));
+
+    [Theory]
+    [InlineData("gemini-2.5-flash", "gemini-2.5-flash")]
+    [InlineData("qwen3:1.7b", MediaBrowser.Model.CosmiralAssistant.CosmiralAssistantOptions.DefaultGeminiModel)]
+    [InlineData("", MediaBrowser.Model.CosmiralAssistant.CosmiralAssistantOptions.DefaultGeminiModel)]
+    public void GeminiModel_KeepsGeminiNamesOnly(string model, string expected)
+        => Assert.Equal(expected, DjWriter.GeminiModel(model));
+
     [Fact]
     public void Clean_CutsLongTextAtAWholeSentence()
     {
