@@ -50,6 +50,9 @@ internal sealed class DjVoice : IDisposable
     // A talk is asked a song or more before its turn: a slow natural voice (a CPU, about 0.6 s a character) has time
     private static readonly TimeSpan _naturalLimit = TimeSpan.FromSeconds(240);
 
+    // One try: the longest talk (1000 steps at 9 a second) fits; an answer lost on the way leaves time for a second one
+    private static readonly TimeSpan _attemptLimit = TimeSpan.FromSeconds(120);
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger? _logger;
 
@@ -182,6 +185,9 @@ internal sealed class DjVoice : IDisposable
     public async Task<DjSpeech> NaturalAsync(CosmiralDjOptions options, string text, CancellationToken cancellationToken)
     {
         var client = _httpClientFactory.CreateClient(MediaBrowser.Common.Net.NamedClient.Default);
+
+        // The limits are ours: the 100 seconds of the client would cut a slow talk first
+        client.Timeout = Timeout.InfiniteTimeSpan;
         var url = options.VoiceUrl.TrimEnd('/');
 
         // A computer that is off makes a request wait long: first a quick look whether it is there
@@ -198,17 +204,43 @@ internal sealed class DjVoice : IDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(_naturalLimit);
             var body = new SpeechRequest { Model = options.VoiceModel, Input = text, Voice = options.VoiceName };
-            using var response = await client.PostAsJsonAsync(url + "/v1/audio/speech", body, timeout.Token).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            var audio = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
-            _naturalDownUntil = DateTime.MinValue;
-            return new DjSpeech(audio, response.Content.Headers.ContentType?.MediaType ?? "audio/mpeg", Natural);
+            for (var attempt = 1; ; attempt++)
+            {
+                using var once = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                once.CancelAfter(_attemptLimit);
+                try
+                {
+                    using var response = await client.PostAsJsonAsync(url + "/v1/audio/speech", body, once.Token).ConfigureAwait(false);
+                    response.EnsureSuccessStatusCode();
+                    var audio = await response.Content.ReadAsByteArrayAsync(once.Token).ConfigureAwait(false);
+                    _naturalDownUntil = DateTime.MinValue;
+                    return new DjSpeech(audio, response.Content.Headers.ContentType?.MediaType ?? "audio/mpeg", Natural);
+                }
+                catch (Exception ex) when (attempt == 1 && !timeout.IsCancellationRequested && Retry(ex))
+                {
+                    // The voice answered the look, so it is on: an answer lost on the way is asked once more
+                    _logger?.LogInformation("DJ: the natural voice did not answer a talk ({Reason}), asked again", ex.GetType().Name);
+                }
+            }
         }
         finally
         {
             _naturalTurn.Release();
         }
     }
+
+    /// <summary>
+    /// Whether a talk the natural voice did not answer is asked again: lost on the way or a failure of the server, not
+    /// a request it refused.
+    /// </summary>
+    /// <param name="ex">The failure.</param>
+    /// <returns>True to ask again.</returns>
+    internal static bool Retry(Exception ex) => ex switch
+    {
+        HttpRequestException { StatusCode: { } status } => (int)status >= 500,
+        HttpRequestException or OperationCanceledException or IOException => true,
+        _ => false
+    };
 
     /// <summary>
     /// Piper, asked directly.
