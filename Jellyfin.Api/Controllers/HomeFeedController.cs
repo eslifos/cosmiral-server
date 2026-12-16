@@ -72,6 +72,39 @@ public class HomeFeedController : BaseJellyfinApiController
     }
 
     /// <summary>
+    /// Takes an episode out of the "next up" row of the current user. The series comes back when another of its
+    /// episodes is watched.
+    /// </summary>
+    /// <param name="itemId">The episode the row shows.</param>
+    /// <response code="204">Taken out.</response>
+    /// <returns>Nothing.</returns>
+    [HttpPost("NextUp/{itemId}/Hidden")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult HideNextUp([FromRoute] System.Guid itemId) => SetNextUpHidden(itemId, true);
+
+    /// <summary>
+    /// Puts an episode taken out of the "next up" row back (to undo).
+    /// </summary>
+    /// <param name="itemId">The episode.</param>
+    /// <response code="204">Back in the row.</response>
+    /// <returns>Nothing.</returns>
+    [HttpDelete("NextUp/{itemId}/Hidden")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public ActionResult ShowNextUp([FromRoute] System.Guid itemId) => SetNextUpHidden(itemId, false);
+
+    private ActionResult SetNextUpHidden(System.Guid itemId, bool hidden)
+    {
+        var user = _userManager.GetUserById(User.GetUserId());
+        if (user is null)
+        {
+            return Unauthorized();
+        }
+
+        _home.SetNextUpHidden(user, itemId, hidden);
+        return NoContent();
+    }
+
+    /// <summary>
     /// Gets the start page of a library, prepared by the scheduled task like the home page.
     /// </summary>
     /// <param name="libraryId">The library id.</param>

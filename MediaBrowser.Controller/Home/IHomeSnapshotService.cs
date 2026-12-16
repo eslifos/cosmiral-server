@@ -57,6 +57,15 @@ public interface IHomeSnapshotService
     HomePersonalDto GetLibraryPersonal(User user, Guid libraryId);
 
     /// <summary>
+    /// Takes an episode out of the "next up" row of the user, or puts it back (to undo). The series comes back by
+    /// itself when another of its episodes is watched.
+    /// </summary>
+    /// <param name="user">The user.</param>
+    /// <param name="itemId">The episode the row showed.</param>
+    /// <param name="hidden">True to take it out.</param>
+    void SetNextUpHidden(User user, Guid itemId, bool hidden);
+
+    /// <summary>
     /// Gets the recommendations of the user inside one library of movies, series or both: titles of that library
     /// like the ones they watched last ("because you watched …") or liked.
     /// </summary>

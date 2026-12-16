@@ -90,5 +90,8 @@ public class HomeProgressCard
 
     /// <summary>Gets or sets the series (episodes), to open it.</summary>
     public Guid? SeriesId { get; set; }
+
+    /// <summary>Gets or sets the album (songs and chapters of an audiobook), to open it.</summary>
+    public Guid? AlbumId { get; set; }
 }
 

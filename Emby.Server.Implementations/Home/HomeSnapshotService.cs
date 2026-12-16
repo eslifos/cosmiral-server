@@ -72,6 +72,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
     private readonly ISimilarItemsManager _similarItems;
     private readonly IApplicationPaths _paths;
     private readonly ILogger<HomeSnapshotService> _logger;
+    private readonly HiddenNextUp _hiddenNextUp;
     private readonly SemaphoreSlim _buildLock = new(1, 1);
     private readonly Timer _recentTimer;
     private readonly ConcurrentDictionary<Guid, (DateTime At, DateTime Built, ConcurrentDictionary<Guid, bool> Visible)> _visibility = new();
@@ -116,6 +117,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
         _similarItems = similarItems;
         _paths = paths;
         _logger = logger;
+        _hiddenNextUp = new HiddenNextUp(Path.Combine(paths.DataPath, "home", "nextup-hidden.json"), logger);
 
         _recentTimer = new Timer(_ => _ = RefreshRecentRowsAsync(), null, Timeout.Infinite, Timeout.Infinite);
         _libraryManager.ItemAdded += OnLibraryChanged;
@@ -1140,10 +1142,21 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
         }).Select(i => ProgressCard(user, i)).ToList());
 
     private List<HomeProgressCard> NextUp(User user, Guid? parentId = null)
-        => Safe(() => _tvSeriesManager.GetNextUp(
-                new NextUpQuery { User = user, ParentId = parentId, Limit = 12, EnableResumable = false, EnableRewatching = false, EnableTotalRecordCount = false },
+    {
+        // The episodes the user took out of the row do not show (a few more are asked so the row stays full)
+        var hidden = _hiddenNextUp.Of(user.Id);
+        return Safe(() => _tvSeriesManager.GetNextUp(
+                new NextUpQuery { User = user, ParentId = parentId, Limit = 12 + Math.Min(hidden.Count, 12), EnableResumable = false, EnableRewatching = false, EnableTotalRecordCount = false },
                 new DtoOptions(false))
-            .Items.Select(i => ProgressCard(user, i)).ToList());
+            .Items.Where(i => !hidden.Contains(i.Id)).Take(12).Select(i => ProgressCard(user, i)).ToList());
+    }
+
+    /// <inheritdoc />
+    public void SetNextUpHidden(User user, Guid itemId, bool hidden)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        _hiddenNextUp.Set(user.Id, itemId, hidden);
+    }
 
     private HomeProgressCard ProgressCard(User user, BaseItem item)
     {
@@ -1174,6 +1187,7 @@ public sealed class HomeSnapshotService : IHomeSnapshotService, IDisposable
             case Audio audio:
                 var album = audio.AlbumEntity;
                 card.Name = album?.Name ?? audio.Name ?? string.Empty;
+                card.AlbumId = album?.Id;
                 card.Subtitle = audio.AlbumArtists.FirstOrDefault() ?? audio.Name;
                 SetImage(card, (audio, ImageType.Primary), (album, ImageType.Primary));
                 break;
