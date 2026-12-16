@@ -23,6 +23,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.Library
 {
+    [Collection("LibraryManagerTests")]
     public class MediaSourceManagerTests
     {
         private readonly MediaSourceManager _mediaSourceManager;

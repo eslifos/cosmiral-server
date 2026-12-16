@@ -21,6 +21,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.Dto;
 
+[Collection("LibraryManagerTests")]
 public class DtoServiceImageInheritanceTests
 {
     [Fact]

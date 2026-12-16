@@ -25,6 +25,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.CosmiralNotifications;
 
+[Collection("LibraryManagerTests")]
 public sealed class CosmiralNotificationServiceTests : IDisposable
 {
     private readonly string _dataPath = Path.Combine(Path.GetTempPath(), "cosmiral-notifications-" + Guid.NewGuid().ToString("N"));

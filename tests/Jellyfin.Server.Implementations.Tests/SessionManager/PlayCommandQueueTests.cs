@@ -20,6 +20,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.SessionManager;
 
+[Collection("LibraryManagerTests")]
 public class PlayCommandQueueTests : IDisposable
 {
     private readonly ILibraryManager? _previousLibraryManager;

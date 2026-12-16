@@ -24,6 +24,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.Dto;
 
+[Collection("LibraryManagerTests")]
 public class DtoServiceTests
 {
     private readonly Mock<ILibraryManager> _libraryManagerMock;

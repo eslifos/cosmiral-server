@@ -20,6 +20,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.Library.LibraryManager;
 
+[Collection("LibraryManagerTests")]
 public sealed class ResolveAlternateVersionTests : IDisposable
 {
     private const string PrimaryPath = "/movies/Up/Up.mkv";
@@ -31,12 +32,15 @@ public sealed class ResolveAlternateVersionTests : IDisposable
     private readonly ILibraryManager? _previousLibraryManager;
     private readonly IMediaSourceManager? _previousMediaSourceManager;
     private readonly IItemRepository? _previousItemRepository;
+    private readonly IServerConfigurationManager? _previousConfigurationManager;
 
     public ResolveAlternateVersionTests()
     {
         var fixture = new Fixture().Customize(new AutoMoqCustomization());
         fixture.Register(() => new NamingOptions());
-        fixture.Freeze<Mock<IServerConfigurationManager>>()
+        var configurationManagerMock = fixture.Freeze<Mock<IServerConfigurationManager>>();
+        configurationManagerMock.Setup(c => c.ApplicationPaths.InternalMetadataPath).Returns("/data/metadata");
+        configurationManagerMock
             .Setup(c => c.ApplicationPaths.ProgramDataPath).Returns("/data");
         _persistenceServiceMock = fixture.Freeze<Mock<IItemPersistenceService>>();
         var itemRepositoryMock = fixture.Freeze<Mock<IItemRepository>>();
@@ -70,7 +74,9 @@ public sealed class ResolveAlternateVersionTests : IDisposable
 
         BaseItem.FileSystem ??= fixture.Create<IFileSystem>();
         BaseItem.MediaSegmentManager ??= fixture.Create<IMediaSegmentManager>();
-        BaseItem.ConfigurationManager ??= fixture.Create<IServerConfigurationManager>();
+        // Always this one: another test may have left one without paths
+        _previousConfigurationManager = BaseItem.ConfigurationManager;
+        BaseItem.ConfigurationManager = configurationManagerMock.Object;
         Video.RecordingsManager ??= fixture.Create<IRecordingsManager>();
 
         var primary = new Movie
@@ -115,6 +121,7 @@ public sealed class ResolveAlternateVersionTests : IDisposable
         BaseItem.LibraryManager = _previousLibraryManager!;
         BaseItem.MediaSourceManager = _previousMediaSourceManager!;
         BaseItem.ItemRepository = _previousItemRepository!;
+        BaseItem.ConfigurationManager = _previousConfigurationManager!;
     }
 
     [Fact]

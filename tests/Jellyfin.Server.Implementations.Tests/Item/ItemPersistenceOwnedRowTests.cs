@@ -21,6 +21,7 @@ using Xunit;
 
 namespace Jellyfin.Server.Implementations.Tests.Item;
 
+[Collection("LibraryManagerTests")]
 public sealed class ItemPersistenceOwnedRowTests : SqliteDbTestFixture
 {
     private readonly ItemPersistenceService _service;
