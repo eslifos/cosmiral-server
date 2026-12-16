@@ -417,7 +417,8 @@ public static class MusicRadio
             : 0;
 
     /// <summary>
-    /// The whole library, different each time: the style of a handful of the liked songs, each of a different artist,
+    /// The whole library, different each time: one style of the taste, by lot (<see cref="StyleToOpen"/>), and a handful
+    /// of the liked songs of that style, each of a different artist,
     /// opens a wide circle of the songs that sound like them (a few of each artist), drawn by lot, three known songs of
     /// every ten and the rest never played. The artists heard these days wait, and <see cref="Pick"/> keeps the ambiance.
     /// Before, the best scores always won and the songs already played scored more: the radio went round the same few
@@ -426,12 +427,26 @@ public static class MusicRadio
     private static List<Guid> Library(IReadOnlyCollection<RadioSong> all, List<RadioSong> playable, RadioListener listener, MusicRadioRequest request, List<RadioSong> recent, Random random)
     {
         var now = DateTime.UtcNow;
-        var anchors = all
-            .Where(s => listener.Favorites.Contains(s.Id) || listener.Plays(s.Id) >= 2)
+        var liked = all.Where(s => listener.Favorites.Contains(s.Id) || listener.Plays(s.Id) >= 2).ToList();
+        var style = StyleToOpen(liked, listener, recent, now, random);
+        var anchors = liked
+            .Where(s => style is null || string.Equals(StyleOf(s), style, StringComparison.OrdinalIgnoreCase))
             .OrderBy(_ => random.Next())
             .DistinctBy(s => s.Artist, StringComparer.OrdinalIgnoreCase)
             .Take(LibraryAnchors)
             .ToList();
+        if (anchors.Count > 0 && anchors.Count < LibraryAnchors / 2)
+        {
+            // A small style: the liked songs that sound most like it join it, of other artists
+            var artists = new HashSet<string>(anchors.Select(a => a.Artist), StringComparer.OrdinalIgnoreCase);
+            var seeds = anchors.ToList();
+            anchors.AddRange(liked
+                .Where(s => !artists.Contains(s.Artist))
+                .OrderByDescending(s => seeds.Max(a => Similarity(a, s)))
+                .DistinctBy(s => s.Artist, StringComparer.OrdinalIgnoreCase)
+                .Take((LibraryAnchors / 2) - anchors.Count));
+        }
+
         if (anchors.Count == 0)
         {
             // Nothing liked yet: any song, by lot
@@ -495,6 +510,58 @@ public static class MusicRadio
 
         ordered.AddRange(last.Select(s => (s, 0.0)));
         return Pick(ordered, recent, request.Limit);
+    }
+
+    /// <summary>
+    /// The style of a song: the first one its sound was heard as (Essentia), or else its first genre; empty when unknown.
+    /// </summary>
+    /// <param name="song">The song.</param>
+    /// <returns>The style.</returns>
+    internal static string StyleOf(RadioSong song)
+        => song.Heard?.Styles.FirstOrDefault(s => s.Length > 0) ?? song.Genres.FirstOrDefault(g => g.Length > 0) ?? string.Empty;
+
+    /// <summary>
+    /// The style of the taste a radio of the library opens with: by lot, the styles of more liked songs likelier but
+    /// not by much (the root of how many), and the styles heard today less, so it does not always open with the largest
+    /// one. A radio that goes on (its last songs are known) keeps the style it has.
+    /// </summary>
+    /// <param name="liked">The liked songs.</param>
+    /// <param name="listener">The listener.</param>
+    /// <param name="recent">The last songs of the queue, when the radio goes on.</param>
+    /// <param name="now">Now (UTC).</param>
+    /// <param name="random">The randomness.</param>
+    /// <returns>The style, or null when none is known.</returns>
+    internal static string? StyleToOpen(IReadOnlyCollection<RadioSong> liked, RadioListener listener, IReadOnlyCollection<RadioSong> recent, DateTime now, Random random)
+    {
+        var styles = liked
+            .GroupBy(StyleOf, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Key.Length > 0 && g.Count() >= 2)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+        if (styles.Count == 0)
+        {
+            return null;
+        }
+
+        var going = recent
+            .Select(StyleOf)
+            .Where(styles.ContainsKey)
+            .GroupBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .MaxBy(g => g.Count())?.Key;
+        if (going is not null)
+        {
+            return going;
+        }
+
+        // Efraimidis–Spirakis again: random^(1/weight), the highest wins
+        return styles
+            .Select(s =>
+            {
+                var today = s.Value.Count(song => listener.Staleness(song.Id, now) >= Staleness(TimeSpan.Zero));
+                var weight = Math.Sqrt(s.Value.Count) / (1 + today);
+                return (s.Key, Draw: Math.Pow(random.NextDouble(), 1 / weight));
+            })
+            .MaxBy(s => s.Draw)
+            .Key;
     }
 
     /// <summary>

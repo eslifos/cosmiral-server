@@ -184,6 +184,24 @@ public class MusicRadioTests
     }
 
     [Fact]
+    public void Library_OpensFromADifferentStyleOfTheTaste()
+    {
+        // Pop is most of the taste and was heard today: the radios still open from every style, Pop not the most
+        var now = DateTime.UtcNow;
+        var liked = _library.Where(s => s.Seconds > 60 && (s.Genres[0] == "Pop" || s.Artist is "Artist 1" or "Artist 2" or "Artist 3")).ToList();
+        var today = liked.Where(s => s.Genres[0] == "Pop").Take(4).ToDictionary(s => s.Id, _ => now.AddHours(-2));
+        var listener = new RadioListener(new HashSet<Guid>(), liked.ToDictionary(s => s.Id, _ => 3), new HashSet<Guid>(), today);
+
+        var opened = Enumerable.Range(0, 60).Select(seed => MusicRadio.StyleToOpen(liked, listener, [], now, new Random(seed))).ToList();
+        Assert.Equal(4, opened.Distinct().Count());
+        Assert.True(opened.Count(s => s == "Pop") < 20, string.Join(", ", opened));
+
+        // A radio that goes on keeps its style
+        var going = _library.Where(s => s.Genres[0] == "Rock").Take(3).ToList();
+        Assert.All(Enumerable.Range(0, 10), seed => Assert.Equal("Rock", MusicRadio.StyleToOpen(liked, listener, going, now, new Random(seed))));
+    }
+
+    [Fact]
     public void DeepCuts_LittlePlayedSongsOfLikedArtists()
     {
         var liked = _library.Where(s => s.Artist == "Artist 4" && s.Seconds > 60).Take(2).ToList();
