@@ -77,7 +77,7 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
         _logger = logger;
         // Gemini writes with the key saved in the assistant settings
         _writer = new DjWriter(httpClientFactory, () => _config.GetConfiguration<CosmiralAssistantOptions>(CosmiralAssistantService.ConfigurationKey).GeminiApiKey);
-        _voice = new DjVoice(httpClientFactory);
+        _voice = new DjVoice(httpClientFactory, logger);
     }
 
     private CosmiralDjOptions Options => _config.GetConfiguration<CosmiralDjOptions>(ConfigurationKey);
@@ -247,6 +247,7 @@ public sealed class CosmiralDjService : ICosmiralDjService, IDisposable
         _closing.Cancel();
         _closing.Dispose();
         _gate.Dispose();
+        _voice.Dispose();
     }
 
     /// <summary>

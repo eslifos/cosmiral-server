@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -7,6 +8,7 @@ using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Model.CosmiralDj;
+using Microsoft.Extensions.Logging;
 
 namespace Emby.Server.Implementations.CosmiralDj;
 
@@ -22,7 +24,7 @@ internal sealed record DjSpeech(byte[] Audio, string ContentType, string Voice);
 /// Reads the talks aloud: the natural voice (an OpenAI-style server on a computer with a GPU, which may be off), else
 /// Piper next to the server.
 /// </summary>
-internal sealed class DjVoice
+internal sealed class DjVoice : IDisposable
 {
     /// <summary>
     /// Natural voice.
@@ -46,12 +48,21 @@ internal sealed class DjVoice
     private static readonly TimeSpan _naturalLimit = TimeSpan.FromSeconds(240);
 
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ILogger? _logger;
+
+    // The natural voice reads one talk at a time (it runs on a CPU): the talks of a radio are asked together, so they
+    // wait their turn here, and the limit of each counts from its turn, not from when it was asked
+    private readonly SemaphoreSlim _naturalTurn = new(1, 1);
     private DateTime _naturalDownUntil = DateTime.MinValue;
 
-    public DjVoice(IHttpClientFactory httpClientFactory)
+    public DjVoice(IHttpClientFactory httpClientFactory, ILogger? logger = null)
     {
         _httpClientFactory = httpClientFactory;
+        _logger = logger;
     }
+
+    /// <inheritdoc />
+    public void Dispose() => _naturalTurn.Dispose();
 
     /// <summary>
     /// Half a second of silence, for when no voice can read: the queue goes on.
@@ -109,6 +120,10 @@ internal sealed class DjVoice
             catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
                 _naturalDownUntil = DateTime.UtcNow + _downFor;
+                _logger?.LogWarning(
+                    "DJ: the natural voice did not answer ({Reason}), Piper reads for the next {Minutes} minutes",
+                    ex is HttpRequestException { StatusCode: { } status } ? ((int)status).ToString(CultureInfo.InvariantCulture) : ex.GetType().Name,
+                    _downFor.TotalMinutes);
             }
         }
 
@@ -157,14 +172,22 @@ internal sealed class DjVoice
             health.EnsureSuccessStatusCode();
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(_naturalLimit);
-        var body = new SpeechRequest { Model = options.VoiceModel, Input = text, Voice = options.VoiceName };
-        using var response = await client.PostAsJsonAsync(url + "/v1/audio/speech", body, timeout.Token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        var audio = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
-        _naturalDownUntil = DateTime.MinValue;
-        return new DjSpeech(audio, response.Content.Headers.ContentType?.MediaType ?? "audio/mpeg", Natural);
+        await _naturalTurn.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(_naturalLimit);
+            var body = new SpeechRequest { Model = options.VoiceModel, Input = text, Voice = options.VoiceName };
+            using var response = await client.PostAsJsonAsync(url + "/v1/audio/speech", body, timeout.Token).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var audio = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
+            _naturalDownUntil = DateTime.MinValue;
+            return new DjSpeech(audio, response.Content.Headers.ContentType?.MediaType ?? "audio/mpeg", Natural);
+        }
+        finally
+        {
+            _naturalTurn.Release();
+        }
     }
 
     /// <summary>
