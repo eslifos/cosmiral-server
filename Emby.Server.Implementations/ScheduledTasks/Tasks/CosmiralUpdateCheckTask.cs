@@ -53,7 +53,19 @@ public class CosmiralUpdateCheckTask : IScheduledTask
     /// <inheritdoc />
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
-        await _updates.CheckAsync(cancellationToken).ConfigureAwait(false);
+        // Right after the server starts the network may not be ready yet: a few tries before waiting 12 hours
+        for (var attempt = 1; ; attempt++)
+        {
+            var info = await _updates.CheckAsync(cancellationToken).ConfigureAwait(false);
+            if (info.CheckError is null || attempt >= 3)
+            {
+                break;
+            }
+
+            progress.Report(attempt * 30);
+            await Task.Delay(TimeSpan.FromSeconds(30), cancellationToken).ConfigureAwait(false);
+        }
+
         progress.Report(100);
     }
 }
