@@ -64,13 +64,17 @@ internal sealed class GeminiAssistantProvider : IAssistantProvider
                 body["toolConfig"] = new JsonObject { ["functionCallingConfig"] = new JsonObject { ["mode"] = last ? "NONE" : "AUTO" } };
             }
 
-            using var message = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
-            message.Headers.Add("x-goog-api-key", request.ApiKey);
-            using var response = await _httpClientFactory.CreateClient(NamedClient.Default).SendAsync(message, cancellationToken).ConfigureAwait(false);
-            var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
+            var (status, json) = await SendAsync(url, body, request.ApiKey, cancellationToken).ConfigureAwait(false);
+            if (status == HttpStatusCode.ServiceUnavailable)
             {
-                throw new CosmiralAssistantException(ErrorCode(response.StatusCode), $"Gemini {(int)response.StatusCode}: {json}");
+                // "High demand" passes in seconds more often than not: one more try before giving up
+                await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken).ConfigureAwait(false);
+                (status, json) = await SendAsync(url, body, request.ApiKey, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (status != HttpStatusCode.OK)
+            {
+                throw new CosmiralAssistantException(ErrorCode(status), $"Gemini {(int)status}: {json}");
             }
 
             var content = JsonNode.Parse(json)?["candidates"]?[0]?["content"];
@@ -117,11 +121,27 @@ internal sealed class GeminiAssistantProvider : IAssistantProvider
         }
     }
 
-    private static string ErrorCode(HttpStatusCode status) => status switch
+    /// <summary>
+    /// What an error status of Gemini means for the user.
+    /// </summary>
+    /// <param name="status">The status.</param>
+    /// <returns>The code.</returns>
+    internal static string ErrorCode(HttpStatusCode status) => status switch
     {
         HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.BadRequest => "Key",
         HttpStatusCode.NotFound => "Model",
         HttpStatusCode.TooManyRequests => "Limit",
+        // "This model is currently experiencing high demand": the model, not the settings
+        HttpStatusCode.ServiceUnavailable => "Busy",
         _ => "Provider"
     };
+
+    private async Task<(HttpStatusCode Status, string Json)> SendAsync(string url, JsonObject body, string apiKey, CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, url) { Content = JsonContent.Create(body) };
+        message.Headers.Add("x-goog-api-key", apiKey);
+        using var response = await _httpClientFactory.CreateClient(NamedClient.Default).SendAsync(message, cancellationToken).ConfigureAwait(false);
+        var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return (response.StatusCode, json);
+    }
 }

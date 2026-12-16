@@ -124,4 +124,13 @@ public class CosmiralAssistantTests
 
         Assert.Contains(AssistantSession.Tools, t => t.Name == "show_recommendations");
     }
+
+    [Theory]
+    [InlineData(System.Net.HttpStatusCode.ServiceUnavailable, "Busy")]
+    [InlineData(System.Net.HttpStatusCode.TooManyRequests, "Limit")]
+    [InlineData(System.Net.HttpStatusCode.Forbidden, "Key")]
+    [InlineData(System.Net.HttpStatusCode.NotFound, "Model")]
+    [InlineData(System.Net.HttpStatusCode.InternalServerError, "Provider")]
+    public void GeminiErrorCode_TellsOverloadApartFromSettings(System.Net.HttpStatusCode status, string expected)
+        => Assert.Equal(expected, GeminiAssistantProvider.ErrorCode(status));
 }

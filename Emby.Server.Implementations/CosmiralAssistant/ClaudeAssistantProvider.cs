@@ -122,6 +122,8 @@ internal sealed class ClaudeAssistantProvider : IAssistantProvider, IDisposable
             AnthropicUnauthorizedException or AnthropicForbiddenException => "Key",
             AnthropicNotFoundException => "Model",
             AnthropicRateLimitException => "Limit",
+            // Overloaded (529) and other errors of Anthropic's side: not the settings
+            Anthropic5xxException => "Busy",
             _ => "Provider"
         };
         return new CosmiralAssistantException(code, ex.Message, ex);

@@ -116,6 +116,7 @@ internal sealed class OpenAiAssistantProvider : IAssistantProvider
         HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "Key",
         HttpStatusCode.NotFound => "Model",
         HttpStatusCode.TooManyRequests => "Limit",
+        HttpStatusCode.ServiceUnavailable => "Busy",
         _ => "Provider"
     };
 }

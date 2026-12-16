@@ -37,7 +37,7 @@ public sealed class CosmiralAssistantException : Exception
     /// <summary>
     /// Initializes a new instance of the <see cref="CosmiralAssistantException"/> class.
     /// </summary>
-    /// <param name="code">Why: Disabled, Empty, DailyLimit, Key, Model, Limit, Refused or Provider.</param>
+    /// <param name="code">Why: Disabled, Empty, DailyLimit, Key, Model, Limit, Busy (the provider is overloaded), Refused, Timeout (only the test) or Provider.</param>
     /// <param name="message">The details.</param>
     /// <param name="innerException">The original error.</param>
     public CosmiralAssistantException(string code, string message, Exception? innerException = null)
@@ -47,7 +47,7 @@ public sealed class CosmiralAssistantException : Exception
     }
 
     /// <summary>
-    /// Gets why: Disabled, Empty, DailyLimit, Key, Model, Limit, Refused or Provider.
+    /// Gets why: Disabled, Empty, DailyLimit, Key, Model, Limit, Busy (the provider is overloaded), Refused, Timeout (only the test) or Provider.
     /// </summary>
     public string Code { get; }
 }

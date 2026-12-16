@@ -49,6 +49,8 @@ public sealed class CosmiralAssistantService : ICosmiralAssistantService, IDispo
     private readonly AssistantCatalog _catalog;
     // Under the two minutes the app waits for an answer
     private static readonly TimeSpan _answerLimit = TimeSpan.FromSeconds(110);
+    // The test answers one word: under the 60 s at which proxies usually cut a request
+    private static readonly TimeSpan _testLimit = TimeSpan.FromSeconds(40);
     private readonly ClaudeAssistantProvider _claude = new();
     private readonly GeminiAssistantProvider _gemini;
     private readonly OpenAiAssistantProvider _openAi;
@@ -178,7 +180,7 @@ public sealed class CosmiralAssistantService : ICosmiralAssistantService, IDispo
                 new AssistantRequest(Key(options), ModelOf(options), system, turns, AssistantSession.Tools, session.RunAsync),
                 limit.Token).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is CosmiralAssistantException { Code: "Key" or "Model" or "Limit" } or HttpRequestException)
+        catch (Exception ex) when (ex is CosmiralAssistantException { Code: "Key" or "Model" or "Limit" or "Busy" } or HttpRequestException)
         {
             // Nothing was answered (wrong settings, provider busy or unreachable): the question is not counted
             Refund(user.Id);
@@ -215,12 +217,20 @@ public sealed class CosmiralAssistantService : ICosmiralAssistantService, IDispo
             return "Key";
         }
 
+        // Proxies in front of the server often cut a request at 60 s, and then the page only says it failed
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(_testLimit);
         try
         {
             await Provider(options).RunAsync(
                 new AssistantRequest(Key(options), ModelOf(options), "Answer with the single word OK.", [new AssistantTurn(true, "Ping")], [], (_, _, _) => Task.FromResult("{}")),
-                cancellationToken).ConfigureAwait(false);
+                limit.Token).ConfigureAwait(false);
             return null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("Assistant test ({Provider}) took more than {Seconds} s", options.Provider, _testLimit.TotalSeconds);
+            return "Timeout";
         }
         catch (CosmiralAssistantException ex)
         {
