@@ -307,7 +307,8 @@ public sealed class MusicHubService : IMusicHubService
         // Made before a song was marked: it leaves the mix at once
         var disliked = DislikedOf(user);
         var ids = mix.SongIds.Where(id => !disliked.Contains(id)).ToList();
-        return Visible(user, ids, null, ids.Count);
+        // Two editions of an album: the song plays once
+        return MusicRadio.OncePerSong(Visible(user, ids, null, ids.Count), SongKey, []).ToList();
     }
 
     /// <inheritdoc />
@@ -387,7 +388,7 @@ public sealed class MusicHubService : IMusicHubService
 
         // Chosen again every time it is opened: always what the rules say today
         var ids = MusicSmartLists.Choose(Liked(RadioSongs(), user), MixListenerOf(user), AddedDates(), list, DateTime.UtcNow, Random.Shared);
-        return Visible(user, ids, null, ids.Count);
+        return MusicRadio.OncePerSong(Visible(user, ids, null, ids.Count), SongKey, []).ToList();
     }
 
     /// <inheritdoc />
