@@ -278,9 +278,11 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
         var heat = new Dictionary<Guid, double>();
         void Heat(IReadOnlyList<TMDbLib.Objects.Search.SearchMovie> list, double weight)
         {
+            // Each title counts once per list, at its best place (TMDb sometimes repeats a title across pages)
+            var seen = new HashSet<Guid>();
             for (var i = 0; i < list.Count; i++)
             {
-                if (byTmdb.TryGetValue(list[i].Id, out var item))
+                if (byTmdb.TryGetValue(list[i].Id, out var item) && seen.Add(item.Id))
                 {
                     heat[item.Id] = heat.GetValueOrDefault(item.Id) + (weight * (list.Count - i) / list.Count);
                 }
@@ -587,7 +589,9 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
                 byTmdb.TryAdd(id, item);
             }
 
-            if (item.ProductionYear is int year && year > 0)
+            // Only titles without TMDb id are matched by name: one with an id is that title, and another one with
+            // the same name and year (two movies called "The Odyssey" in 2026) is a different title
+            if (item.ProductionYear is int year && year > 0 && TmdbId(item) is null)
             {
                 foreach (var name in new[] { item.Name, item.OriginalTitle })
                 {
@@ -620,10 +624,12 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
         var heat = new Dictionary<Guid, double>();
         void Heat(IReadOnlyList<BaseItem?> list, double weight)
         {
+            // Each title counts once per list, at its best place (TMDb sometimes repeats a title across pages)
+            var seen = new HashSet<Guid>();
             for (var i = 0; i < list.Count; i++)
             {
                 // Only titles with a poster: an empty card in the top 10 looks broken
-                if (list[i] is { } item && item.HasImage(ImageType.Primary))
+                if (list[i] is { } item && item.HasImage(ImageType.Primary) && seen.Add(item.Id))
                 {
                     heat[item.Id] = heat.GetValueOrDefault(item.Id) + (weight * (list.Count - i) / list.Count);
                 }
