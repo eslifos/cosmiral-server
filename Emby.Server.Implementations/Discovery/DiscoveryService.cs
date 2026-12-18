@@ -36,6 +36,9 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
     private static readonly TimeSpan _popularityMaxAge = TimeSpan.FromHours(24);
     private const int TmdbLookups = 40;
 
+    /// <summary>How far back an episode is still new for the banner ("3 new episodes"): about a season.</summary>
+    private const int NewEpisodeDays = 45;
+
     /// <summary>Upcoming posters are small cards and calendar thumbnails.</summary>
     private const string UpcomingPosterSize = "w185";
 
@@ -1008,6 +1011,10 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
 
         var end = now.AddDays(1);
         var windowDays = Math.Max(1, (now - start).TotalDays);
+
+        // Series only with episodes of the last weeks: in December, a series whose last episode came out in
+        // February was shown with "3 new episodes"
+        var episodesStart = now.AddDays(-NewEpisodeDays);
         var candidates = new Dictionary<Guid, (BaseItem Item, HeroPick Pick)>();
 
         void Add(BaseItem item, string reason, DateTime? date, int newEpisodes)
@@ -1044,13 +1051,13 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
             Add(movie, "Movie", null, 0);
         }
 
-        // Series (and anime) with episodes aired in the window that are in the library
+        // Series (and anime) with episodes aired in the last weeks that are in the library
         var episodes = _libraryManager.GetItemList(new InternalItemsQuery
         {
             IncludeItemTypes = [BaseItemKind.Episode],
             Recursive = true,
             IsVirtualItem = false,
-            MinPremiereDate = start,
+            MinPremiereDate = episodesStart,
             MaxPremiereDate = end
         }).OfType<Episode>();
 
@@ -1069,13 +1076,13 @@ public sealed class DiscoveryService : IDiscoveryService, IDisposable
             var imdb = _imdb.GetRating(item);
             pick.ImdbRating = imdb?.Rating;
             pick.ImdbVotes = imdb?.Votes;
-            pick.Score = Score(item, pick, windowDays, now);
+            pick.Score = Score(item, pick, pick.Reason == "Movie" ? windowDays : NewEpisodeDays, now);
         }
 
         foreach (var (item, pick) in candidates.Values.OrderByDescending(c => c.Pick.Score).Take(TmdbLookups).ToList())
         {
             pick.TmdbPopularity = await GetPopularityAsync(item, cancellationToken).ConfigureAwait(false);
-            pick.Score = Score(item, pick, windowDays, now);
+            pick.Score = Score(item, pick, pick.Reason == "Movie" ? windowDays : NewEpisodeDays, now);
         }
 
         var result = candidates.Values
